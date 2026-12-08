@@ -23,6 +23,15 @@ const EnvSchema = z.object({
     .default('info'),
   BODY_LIMIT_BYTES: z.coerce.number().int().positive().default(2 * 1024 * 1024),
   UPSTREAM_TIMEOUT_MS: z.coerce.number().int().positive().default(60_000),
+  RATE_LIMIT_RPM: z.coerce.number().int().positive().default(600),
+  DATABASE_URL: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined)),
+  VALKEY_URL: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined)),
   ARBITERGATE_API_KEYS: z.string().default(''),
   ARBITERGATE_POLICIES_JSON: z.string().optional(),
   ALLOW_PRIVATE_PROVIDER_HOSTS: z
@@ -30,15 +39,24 @@ const EnvSchema = z.object({
     .default('false')
     .transform((v) => v === 'true'),
 
-  OPENAI_API_KEY: z.string().optional(),
+  OPENAI_API_KEY: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined)),
   OPENAI_BASE_URL: z.string().default('https://api.openai.com/v1'),
   OPENAI_MODELS: z.string().default('gpt-4o-mini,gpt-4o'),
 
-  DEEPSEEK_API_KEY: z.string().optional(),
+  DEEPSEEK_API_KEY: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined)),
   DEEPSEEK_BASE_URL: z.string().default('https://api.deepseek.com/v1'),
   DEEPSEEK_MODELS: z.string().default('deepseek-chat,deepseek-reasoner'),
 
-  ANTHROPIC_API_KEY: z.string().optional(),
+  ANTHROPIC_API_KEY: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined)),
   ANTHROPIC_BASE_URL: z.string().default('https://api.anthropic.com'),
   ANTHROPIC_MODELS: z.string().default('claude-sonnet-4-5,claude-haiku-4-5'),
 

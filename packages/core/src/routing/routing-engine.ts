@@ -561,19 +561,12 @@ export class RoutingEngine {
         };
       }
 
-      // Remaining surviving candidates form the policy-safe fallback list
-      const fallbackCandidates = scoreCandidates(
-        'priority',
-        healthySurvivors.filter((c) => c.descriptor.id !== survivingTarget.descriptor.id),
-        evaluatedPolicies.softPreferences,
-        normalized
-      );
-
+      // Explicit strategy pins execution strictly to the requested model (no silent cross-model fallback)
       return {
         ok: true,
         httpStatus: 200,
         selectedModel: survivingTarget.descriptor,
-        fallbackModels: fallbackCandidates.map((c) => c.candidate.descriptor),
+        fallbackModels: [],
         trace: buildTrace(
           {
             modelId: survivingTarget.descriptor.id,
@@ -582,7 +575,7 @@ export class RoutingEngine {
             estimatedCostUsd: survivingTarget.estimatedCostUsd,
             score: 1,
           },
-          fallbackCandidates.map((c) => c.candidate.descriptor.id)
+          []
         ),
       };
     }

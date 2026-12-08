@@ -2,10 +2,18 @@ import { randomUUID } from 'node:crypto';
 import type { OpenAIErrorResponse, RoutingPolicy } from '@arbitergate/contracts';
 import {
   DEFAULT_SECURITY_POLICIES,
+  InMemoryBudgetStore,
+  InMemoryRateLimiter,
   PolicyEngine,
+  ProviderCircuitBreaker,
+  ResilientExecutor,
   RoutingEngine,
+  type BudgetStorePort,
   type EvaluationProfilePort,
   type ModelHealthPort,
+  type RateLimiterPort,
+  type RetryPolicyOptions,
+  type TelemetrySinkPort,
 } from '@arbitergate/core';
 import { ProviderError, redactSecrets } from '@arbitergate/providers';
 import swagger from '@fastify/swagger';
@@ -20,6 +28,7 @@ import {
 import { registerChatCompletionsRoutes } from './routes/chat-completions.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerModelsRoutes } from './routes/models.js';
+import { registerProjectBudgetRoutes } from './routes/project-budget.js';
 import { registerRoutingSimulateRoutes } from './routes/routing-simulate.js';
 import {
   ApiKeyAuthenticator,
@@ -41,23 +50,39 @@ export interface BuildGatewayAppOptions {
   policyEngine?: PolicyEngine;
   healthPort?: ModelHealthPort;
   evaluationProfilePort?: EvaluationProfilePort;
+  circuitBreaker?: ProviderCircuitBreaker;
+  retryOptions?: RetryPolicyOptions;
+  budgetStore?: BudgetStorePort;
+  rateLimiter?: RateLimiterPort;
+  rateLimitRpm?: number;
+  telemetrySink?: TelemetrySinkPort;
   environment?: string;
   bodyLimitBytes?: number;
   upstreamTimeoutMs?: number;
   logLevel?: 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'silent';
+  logStream?: NodeJS.WritableStream;
   version?: string;
 }
 
 export async function buildGatewayApp(options: BuildGatewayAppOptions): Promise<FastifyInstance> {
   const version = options.version ?? '0.1.0';
   const environment = options.environment ?? 'production';
+  const upstreamTimeoutMs = options.upstreamTimeoutMs ?? 60_000;
   const authenticator = new ApiKeyAuthenticator(options.apiKeys);
   const policyEngine =
     options.policyEngine ?? new PolicyEngine(options.policies ?? DEFAULT_SECURITY_POLICIES);
+  const circuitBreaker = options.circuitBreaker ?? new ProviderCircuitBreaker();
+  const budgetStore = options.budgetStore ?? new InMemoryBudgetStore();
+  const rateLimiter = options.rateLimiter ?? new InMemoryRateLimiter();
+  const executor = new ResilientExecutor(circuitBreaker, {
+    globalDeadlineMs: upstreamTimeoutMs,
+    ...options.retryOptions,
+  });
+
   const routingEngine = new RoutingEngine({
     registry: options.catalog.getRegistry(),
     policyEngine,
-    healthPort: options.healthPort,
+    healthPort: circuitBreaker.asModelHealthPort(options.healthPort),
     evaluationProfilePort: options.evaluationProfilePort,
   });
 
@@ -72,6 +97,7 @@ export async function buildGatewayApp(options: BuildGatewayAppOptions): Promise<
     },
     logger: {
       level: options.logLevel ?? 'info',
+      ...(options.logStream ? { stream: options.logStream } : {}),
       redact: {
         paths: [
           'req.headers.authorization',
@@ -95,7 +121,7 @@ export async function buildGatewayApp(options: BuildGatewayAppOptions): Promise<
       info: {
         title: 'ArbiterGate Inference Gateway API',
         description:
-          'OpenAI-compatible LLM inference gateway with deterministic policy-driven routing, explainable decision traces, SSRF protection, and safe SSE streaming.',
+          'OpenAI-compatible LLM inference gateway with deterministic policy-driven routing, circuit breakers, atomic budget guards, SSRF protection, and safe SSE streaming.',
         version,
       },
       components: {
@@ -119,7 +145,7 @@ export async function buildGatewayApp(options: BuildGatewayAppOptions): Promise<
     },
   });
 
-  // Protect all /v1/* inference, routing simulation, and model endpoints with timing-safe SHA-256 auth
+  // Protect all /v1/* inference, routing simulation, budget, and model endpoints with timing-safe SHA-256 auth
   app.addHook('onRequest', async (request, reply) => {
     const urlPath = request.url.split('?')[0] ?? request.url;
     if (!urlPath.startsWith('/v1/')) {
@@ -201,10 +227,16 @@ export async function buildGatewayApp(options: BuildGatewayAppOptions): Promise<
   registerHealthRoutes(app, options.catalog, version);
   registerModelsRoutes(app, options.catalog);
   registerChatCompletionsRoutes(app, options.catalog, routingEngine, {
-    upstreamTimeoutMs: options.upstreamTimeoutMs ?? 60_000,
+    upstreamTimeoutMs,
     environment,
+    rateLimitRpm: options.rateLimitRpm ?? 600,
+    rateLimiter,
+    budgetStore,
+    executor,
+    telemetrySink: options.telemetrySink,
   });
   registerRoutingSimulateRoutes(app, routingEngine, { environment });
+  registerProjectBudgetRoutes(app, budgetStore);
 
   return app;
 }

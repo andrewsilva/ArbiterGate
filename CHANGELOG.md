@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Phase 3 — Resilience, Budgets & Security Hardening (`@arbitergate/core`, `@arbitergate/persistence`):**
+  - Added per-provider `ProviderCircuitBreaker` (`CLOSED` / `OPEN` / `HALF_OPEN`, rolling P95 latency tracking, `ModelHealthPort` adapter) and `ResilientExecutor` (bounded retries with exponential backoff + jitter, global request deadline propagation, and strictly policy-safe pre-first-chunk fallback).
+  - Added `@arbitergate/persistence` (`scope:persistence`) with PostgreSQL 18 Drizzle ORM schema & explicit SQL migration (`0001_initial_schema.sql` covering `projects`, `api_keys`, `models`, `policies`, `usage_records`, `routing_decisions`, `budgets`, `budget_reservations`), transactional `PostgresBudgetStore`, project-scoped `RoutingAuditRepository`, and Valkey 8 (`ioredis`) atomic Lua `ValkeyRateLimiter` & `ValkeyBudgetStore`.
+  - Wired resilience, per-project rate limiting, atomic pre-flight budget reservation/settlement/release, fail-open telemetry emission, and tenant-isolated `GET /v1/projects/:projectId/budget` into `@arbitergate/gateway`.
+  - Added comprehensive Threat Model security & fault-injection test suite (`T-01` through `T-10`) verifying 20-request concurrency budget safety (max 5 executed), `0` policy violations under outage, bounded retry amplification, cross-project `403` isolation, Pino log & error secret redaction, mid-stream safety, and telemetry fail-open (54 passing tests).
 - **Phase 2 — Intelligent Routing & Policy Engine (`@arbitergate/core`):**
   - Added zero-infrastructure `@arbitergate/core` package (`scope:core`) with `ModelRegistry` (explicit capabilities, execution locality tier, and versioned USD cost estimation) and domain ports (`ModelHealthPort`, `EvaluationProfilePort`, `TelemetrySinkPort`).
   - Implemented declarative `PolicyEngine` with strict three-tier precedence (`hard_constraint` > `soft_preference` > `default_strategy`), load-time conflict validation (contradictory execution/provider/model rules, duplicate IDs), and prompt-injection isolation (Threat Model T-02).

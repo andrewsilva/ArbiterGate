@@ -217,6 +217,7 @@ describe('@arbitergate/gateway HTTP surface', () => {
     const app = await buildGatewayApp({
       catalog,
       apiKeys: [{ id: 'k1', projectId: 'default', secret: 'ag_test_key' }],
+      retryOptions: { maxRetriesPerCandidate: 0 },
       logLevel: 'silent',
     });
 

@@ -7,7 +7,13 @@ import {
   type ChatCompletionChunk,
   type OpenAIErrorResponse,
 } from '@arbitergate/contracts';
-import type { RoutingEngine } from '@arbitergate/core';
+import type {
+  BudgetStorePort,
+  RateLimiterPort,
+  ResilientExecutor,
+  RoutingEngine,
+  TelemetrySinkPort,
+} from '@arbitergate/core';
 import { ProviderError, redactSecrets } from '@arbitergate/providers';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
@@ -36,11 +42,33 @@ function formatSseErrorEvent(err: unknown): string {
   return `event: error\ndata: ${JSON.stringify(payload)}\n\n`;
 }
 
+function emitTelemetryFailOpen(
+  sink: TelemetrySinkPort | undefined,
+  event: Parameters<TelemetrySinkPort['emit']>[0]
+): void {
+  if (!sink) return;
+  try {
+    void Promise.resolve(sink.emit(event)).catch(() => undefined);
+  } catch {
+    // Threat Model T-09: telemetry failures MUST NEVER affect live inference
+  }
+}
+
+export interface ChatCompletionsRouteOptions {
+  upstreamTimeoutMs: number;
+  environment: string;
+  rateLimitRpm: number;
+  rateLimiter: RateLimiterPort;
+  budgetStore: BudgetStorePort;
+  executor: ResilientExecutor;
+  telemetrySink?: TelemetrySinkPort;
+}
+
 export function registerChatCompletionsRoutes(
   app: FastifyInstance,
   catalog: ModelCatalog,
   routingEngine: RoutingEngine,
-  options: { upstreamTimeoutMs: number; environment: string }
+  options: ChatCompletionsRouteOptions
 ): void {
   const typedApp = app.withTypeProvider<ZodTypeProvider>();
 
@@ -49,13 +77,14 @@ export function registerChatCompletionsRoutes(
     {
       schema: {
         tags: ['Data Plane'],
-        summary: 'Create chat completion (OpenAI-compatible, policy-routed, buffered and SSE streaming)',
+        summary: 'Create chat completion (OpenAI-compatible, policy-routed, resilient buffered and SSE streaming)',
         security: [{ bearerAuth: [] }],
         body: ChatCompletionRequestSchema,
         response: {
           200: ChatCompletionResponseSchema,
           400: RoutingErrorResponseSchema,
           401: OpenAIErrorResponseSchema,
+          402: RoutingErrorResponseSchema,
           404: RoutingErrorResponseSchema,
           422: RoutingErrorResponseSchema,
           429: OpenAIErrorResponseSchema,
@@ -68,6 +97,29 @@ export function registerChatCompletionsRoutes(
     async (request, reply) => {
       const startNs = performance.now();
       const body = request.body;
+      const projectId = request.authContext?.projectId ?? 'default';
+      const keyId = request.authContext?.keyId ?? 'anonymous';
+
+      // Per-project/key rate limit (Threat Model §3 & T-07)
+      const rateCheck = await options.rateLimiter.checkAndConsume({
+        key: `${projectId}:${keyId}`,
+        limit: options.rateLimitRpm,
+        windowMs: 60_000,
+      });
+      reply.header('x-ratelimit-remaining', String(rateCheck.remaining));
+      if (!rateCheck.allowed) {
+        if (rateCheck.retryAfterMs !== undefined) {
+          reply.header('retry-after', String(Math.ceil(rateCheck.retryAfterMs / 1000)));
+        }
+        return reply.status(429).send({
+          error: {
+            message: 'Rate limit exceeded for this API key.',
+            type: 'rate_limit_error',
+            param: null,
+            code: 'rate_limit_exceeded',
+          },
+        });
+      }
 
       // Validate trusted ArbiterGate routing hint headers (never parsed from prompt text — T-02)
       const parsedHeaders = ArbiterHeadersSchema.safeParse({
@@ -98,7 +150,7 @@ export function registerChatCompletionsRoutes(
       // Stages 1–8: Deterministic Policy & Routing Engine
       const decision = routingEngine.route(body, {
         requestId: request.id,
-        projectId: request.authContext?.projectId ?? 'default',
+        projectId,
         environment: options.environment,
         ...(parsedHeaders.data['x-arbiter-sensitivity']
           ? { sensitivity: parsedHeaders.data['x-arbiter-sensitivity'] }
@@ -123,6 +175,14 @@ export function registerChatCompletionsRoutes(
             : decision.httpStatus === 422
               ? 'policy_violation_error'
               : 'invalid_request_error';
+        emitTelemetryFailOpen(options.telemetrySink, {
+          requestId: request.id,
+          projectId,
+          trace: decision.trace,
+          status: 'error',
+          totalLatencyMs: Math.round((performance.now() - startNs) * 100) / 100,
+          errorCode: decision.errorCode,
+        });
         return reply.status(decision.httpStatus).send({
           error: {
             message: decision.errorMessage,
@@ -134,19 +194,36 @@ export function registerChatCompletionsRoutes(
         });
       }
 
-      const descriptor = decision.selectedModel;
-      const adapter = catalog.getAdapterForModel(descriptor.id);
-      if (!adapter) {
-        return reply.status(503).send({
+      // Atomic Pre-Flight Budget Reservation (Threat Model T-04)
+      const estimatedCostUsd = decision.trace.selected?.estimatedCostUsd ?? 0;
+      const reservationId = `res_${request.id}`;
+      const reservation = await options.budgetStore.reserve({
+        projectId,
+        reservationId,
+        estimatedCostUsd,
+      });
+      if (!reservation.allowed) {
+        emitTelemetryFailOpen(options.telemetrySink, {
+          requestId: request.id,
+          projectId,
+          trace: decision.trace,
+          status: 'error',
+          totalLatencyMs: Math.round((performance.now() - startNs) * 100) / 100,
+          errorCode: 'budget_exceeded',
+        });
+        return reply.status(402).send({
           error: {
-            message: `No execution adapter registered for selected model "${descriptor.id}".`,
-            type: 'service_unavailable_error',
-            param: 'model',
-            code: 'adapter_unavailable',
+            message: `Project "${projectId}" budget limit exceeded.`,
+            type: 'insufficient_quota',
+            param: null,
+            code: 'budget_exceeded',
           },
           x_arbiter: decision.trace,
         });
       }
+
+      // Policy-safe candidate chain: ONLY models that already passed Steps 3–5 (Threat Model T-01)
+      const candidates = [decision.selectedModel, ...decision.fallbackModels];
 
       const abortController = new AbortController();
       const onClientClose = (): void => {
@@ -156,41 +233,137 @@ export function registerChatCompletionsRoutes(
       };
       reply.raw.once('close', onClientClose);
 
-      const executionOptions = {
-        signal: abortController.signal,
-        timeoutMs: options.upstreamTimeoutMs,
-        requestId: request.id,
-        modelOverride: descriptor.providerModelId,
-        responseModelId: descriptor.id,
-        providerOptions: body.x_arbiter?.providerOptions,
-      };
-
       const preUpstreamMs = Math.round((performance.now() - startNs) * 100) / 100;
 
       if (!body.stream) {
         try {
-          const result = await adapter.complete(body, executionOptions);
-          reply.header('x-arbiter-provider', descriptor.provider);
-          reply.header('x-arbiter-model', descriptor.id);
-          reply.header('x-arbiter-overhead-ms', String(preUpstreamMs));
-          return reply.status(200).send(
-            explain ? { ...result, x_arbiter: decision.trace } : result
+          const exec = await options.executor.executeBuffered(
+            candidates,
+            (model, ctx) => {
+              const adapter = catalog.getAdapterForModel(model.id);
+              if (!adapter) {
+                throw new ProviderError({
+                  code: 'network_error',
+                  provider: model.provider,
+                  httpStatus: 503,
+                  retryable: true,
+                  message: `No execution adapter registered for model "${model.id}".`,
+                });
+              }
+              return adapter.complete(body, {
+                signal: ctx.signal,
+                timeoutMs: ctx.timeoutMs,
+                requestId: request.id,
+                modelOverride: model.providerModelId,
+                responseModelId: model.id,
+                providerOptions: body.x_arbiter?.providerOptions,
+              });
+            },
+            abortController.signal
           );
+
+          const actualCostUsd = exec.result.usage
+            ? catalog
+                .getRegistry()
+                .estimateCost(
+                  exec.executedModel,
+                  exec.result.usage.prompt_tokens,
+                  exec.result.usage.completion_tokens
+                ).estimatedCostUsd
+            : estimatedCostUsd;
+
+          if (reservation.reservationId) {
+            await options.budgetStore.settle({
+              projectId,
+              reservationId: reservation.reservationId,
+              actualCostUsd,
+            });
+          }
+
+          reply.header('x-arbiter-provider', exec.executedModel.provider);
+          reply.header('x-arbiter-model', exec.executedModel.id);
+          reply.header('x-arbiter-attempts', String(exec.attempts.length));
+          reply.header('x-arbiter-fallback-used', String(exec.fallbackUsed));
+          reply.header('x-arbiter-overhead-ms', String(preUpstreamMs));
+
+          emitTelemetryFailOpen(options.telemetrySink, {
+            requestId: request.id,
+            projectId,
+            trace: decision.trace,
+            status: 'ok',
+            totalLatencyMs: Math.round((performance.now() - startNs) * 100) / 100,
+            promptTokens: exec.result.usage?.prompt_tokens,
+            completionTokens: exec.result.usage?.completion_tokens,
+            estimatedCostUsd: actualCostUsd,
+          });
+
+          return reply.status(200).send(
+            explain ? { ...exec.result, x_arbiter: decision.trace } : exec.result
+          );
+        } catch (err) {
+          if (reservation.reservationId) {
+            await options.budgetStore
+              .release({ projectId, reservationId: reservation.reservationId })
+              .catch(() => undefined);
+          }
+          emitTelemetryFailOpen(options.telemetrySink, {
+            requestId: request.id,
+            projectId,
+            trace: decision.trace,
+            status: 'error',
+            totalLatencyMs: Math.round((performance.now() - startNs) * 100) / 100,
+            errorCode: err instanceof ProviderError ? err.code : 'execution_failed',
+          });
+          throw err;
         } finally {
           reply.raw.off('close', onClientClose);
         }
       }
 
       // Streaming mode (ADR-0004 & Threat Model T-08):
-      // Pull the first chunk BEFORE flushing HTTP 200 SSE headers so pre-first-chunk errors
-      // return proper HTTP JSON error responses. Once the first chunk is flushed, no retry
-      // or fallback is permitted; mid-stream errors emit a terminal SSE error event and close.
-      const iterator = adapter.stream(body, executionOptions)[Symbol.asyncIterator]();
-      let firstResult: IteratorResult<ChatCompletionChunk>;
+      // Pre-first-chunk retries/fallbacks run ONLY inside openStreamPreFirstChunk on policy-safe candidates.
+      // Once the first chunk is ready and headers are flushed, NO fallback or retry is permitted.
+      let streamExec;
       try {
-        firstResult = await iterator.next();
+        streamExec = await options.executor.openStreamPreFirstChunk<ChatCompletionChunk>(
+          candidates,
+          (model, ctx) => {
+            const adapter = catalog.getAdapterForModel(model.id);
+            if (!adapter) {
+              throw new ProviderError({
+                code: 'network_error',
+                provider: model.provider,
+                httpStatus: 503,
+                retryable: true,
+                message: `No execution adapter registered for model "${model.id}".`,
+              });
+            }
+            return adapter.stream(body, {
+              signal: ctx.signal,
+              timeoutMs: ctx.timeoutMs,
+              requestId: request.id,
+              modelOverride: model.providerModelId,
+              responseModelId: model.id,
+              providerOptions: body.x_arbiter?.providerOptions,
+            });
+          },
+          abortController.signal
+        );
       } catch (err) {
         reply.raw.off('close', onClientClose);
+        if (reservation.reservationId) {
+          await options.budgetStore
+            .release({ projectId, reservationId: reservation.reservationId })
+            .catch(() => undefined);
+        }
+        emitTelemetryFailOpen(options.telemetrySink, {
+          requestId: request.id,
+          projectId,
+          trace: decision.trace,
+          status: 'error',
+          totalLatencyMs: Math.round((performance.now() - startNs) * 100) / 100,
+          errorCode: err instanceof ProviderError ? err.code : 'stream_start_failed',
+        });
         throw err;
       }
 
@@ -203,8 +376,10 @@ export function registerChatCompletionsRoutes(
         'x-request-id': request.id,
         'x-arbiter-decision-id': decision.trace.decisionId,
         'x-arbiter-strategy': decision.trace.strategy,
-        'x-arbiter-provider': descriptor.provider,
-        'x-arbiter-model': descriptor.id,
+        'x-arbiter-provider': streamExec.executedModel.provider,
+        'x-arbiter-model': streamExec.executedModel.id,
+        'x-arbiter-attempts': String(streamExec.attempts.length),
+        'x-arbiter-fallback-used': String(streamExec.fallbackUsed),
         'x-arbiter-overhead-ms': String(preUpstreamMs),
         ...(explain ? { 'x-arbiter-decision-trace': JSON.stringify(decision.trace) } : {}),
       });
@@ -217,13 +392,22 @@ export function registerChatCompletionsRoutes(
         return true;
       };
 
+      let streamSucceeded = false;
+      let streamUsage: { prompt_tokens: number; completion_tokens: number } | undefined;
+
       try {
-        if (!firstResult.done) {
-          writeChunk(firstResult.value);
+        if (!streamExec.firstChunk.done) {
+          if (streamExec.firstChunk.value.usage) {
+            streamUsage = streamExec.firstChunk.value.usage;
+          }
+          writeChunk(streamExec.firstChunk.value);
           while (!abortController.signal.aborted) {
-            const next = await iterator.next();
+            const next = await streamExec.iterator.next();
             if (next.done) {
               break;
+            }
+            if (next.value.usage) {
+              streamUsage = next.value.usage;
             }
             if (!writeChunk(next.value)) {
               break;
@@ -233,6 +417,7 @@ export function registerChatCompletionsRoutes(
 
         if (!abortController.signal.aborted && !reply.raw.destroyed && !reply.raw.writableEnded) {
           reply.raw.write('data: [DONE]\n\n');
+          streamSucceeded = true;
         }
       } catch (err) {
         if (!abortController.signal.aborted && !reply.raw.destroyed && !reply.raw.writableEnded) {
@@ -240,12 +425,46 @@ export function registerChatCompletionsRoutes(
         }
       } finally {
         reply.raw.off('close', onClientClose);
-        if (typeof iterator.return === 'function') {
-          await iterator.return().catch(() => undefined);
+        streamExec.cleanup();
+        if (typeof streamExec.iterator.return === 'function') {
+          await streamExec.iterator.return().catch(() => undefined);
         }
         if (!reply.raw.destroyed && !reply.raw.writableEnded) {
           reply.raw.end();
         }
+        if (reservation.reservationId) {
+          const finalCost = streamUsage
+            ? catalog
+                .getRegistry()
+                .estimateCost(
+                  streamExec.executedModel,
+                  streamUsage.prompt_tokens,
+                  streamUsage.completion_tokens
+                ).estimatedCostUsd
+            : estimatedCostUsd;
+          if (streamSucceeded) {
+            await options.budgetStore
+              .settle({
+                projectId,
+                reservationId: reservation.reservationId,
+                actualCostUsd: finalCost,
+              })
+              .catch(() => undefined);
+          } else {
+            await options.budgetStore
+              .release({ projectId, reservationId: reservation.reservationId })
+              .catch(() => undefined);
+          }
+        }
+        emitTelemetryFailOpen(options.telemetrySink, {
+          requestId: request.id,
+          projectId,
+          trace: decision.trace,
+          status: streamSucceeded ? 'ok' : 'error',
+          totalLatencyMs: Math.round((performance.now() - startNs) * 100) / 100,
+          promptTokens: streamUsage?.prompt_tokens,
+          completionTokens: streamUsage?.completion_tokens,
+        });
       }
       return;
     }

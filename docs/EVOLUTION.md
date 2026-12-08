@@ -10,7 +10,8 @@ This document tracks the phased delivery of **ArbiterGate** from Phase 0 through
   - **Phase 0 (Discovery, Governance, Architecture, Threat Model, ADRs 0001–0006 & Benchmark Plan)**
   - **Phase 1 (Monorepo Bootstrap & Gateway Foundation — OpenAI-Compatible API, Cloud + Ollama Providers, SSE Streaming)**
   - **Phase 2 (Intelligent Routing & Policy Engine — `@arbitergate/core`, 9-Stage Deterministic Router, `POST /v1/routing/simulate`)**
-- **Next Up:** **Phase 3 (Resilience, Budgets & Security Hardening — Circuit Breaker, Policy-Safe Fallback, PostgreSQL 18 + Drizzle + Valkey 8, Threat Model T-01..T-10 Suite)**
+  - **Phase 3 (Resilience, Budgets & Security Hardening — Circuit Breaker, Policy-Safe Fallback, `@arbitergate/persistence`, Threat Model T-01..T-10 Suite)**
+- **Next Up:** **Phase 4 (Observability, EvalLoom Integration & MVP `v0.1.0` Benchmarks — OpenTelemetry, `integrations/evalloom`, Examples, Benchmarks A & C)**
 
 ---
 
@@ -36,11 +37,11 @@ This document tracks the phased delivery of **ArbiterGate** from Phase 0 through
 - [x] Explainable `RoutingDecisionTrace` returned on demand (`x-arbiter-explain: true`) and via `POST /v1/routing/simulate` dry-run endpoint.
 - **Acceptance Criteria:** Restricted-data requests fail closed (`503`/`422`) with `0` cloud calls when local models are unavailable; simulator (`POST /v1/routing/simulate`) and live router (`POST /v1/chat/completions`) produce identical deterministic decision traces (35 passing tests across 4 workspace packages).
 
-### Phase 3 — Resilience, Budgets & Security Hardening (`@arbitergate/core`, `@arbitergate/persistence`)
-- [ ] Per-provider Circuit Breaker (`CLOSED` / `OPEN` / `HALF_OPEN`), bounded retries with exponential backoff + jitter, global request deadline propagation, and **policy-safe fallback** (pre-first-chunk only).
-- [ ] PostgreSQL 18 + Drizzle ORM persistence (`projects`, `api_keys`, `models`, `policies`, `usage_records`, `routing_decisions`, `budgets`) + Valkey 8 rate limiting & atomic budget reservation.
-- [ ] Security test suite covering Threat Model T-01 through T-10 (SSRF, concurrent budget TOCTOU race, cross-project isolation, secret redaction in logs/errors, mid-stream failure safety).
-- **Acceptance Criteria:** 20 concurrent requests cannot exceed a 5-request budget; fault-injection tests prove `0` policy violations under outage and bounded retry amplification.
+### Phase 3 — Resilience, Budgets & Security Hardening (`@arbitergate/core`, `@arbitergate/persistence`) — Done
+- [x] Per-provider Circuit Breaker (`CLOSED` / `OPEN` / `HALF_OPEN`), bounded retries with exponential backoff + jitter, global request deadline propagation, and **policy-safe fallback** (pre-first-chunk only).
+- [x] PostgreSQL 18 + Drizzle ORM persistence (`projects`, `api_keys`, `models`, `policies`, `usage_records`, `routing_decisions`, `budgets`, `budget_reservations`) + Valkey 8 rate limiting & atomic Lua budget reservation.
+- [x] Security test suite covering Threat Model T-01 through T-10 (SSRF, concurrent budget TOCTOU race, cross-project isolation, secret redaction in logs/errors, mid-stream failure safety).
+- **Acceptance Criteria:** 20 concurrent HTTP requests against a 5-request budget execute strictly `5` requests (`15` rejected with `402`); fault-injection suite proves `0` policy violations under outage and bounded retry amplification (54 passing tests across 5 workspace packages).
 
 ### Phase 4 — Observability, EvalLoom Integration & MVP `v0.1.0` Benchmarks
 - [ ] OpenTelemetry instrumentation separating gateway overhead from upstream inference latency and TTFT.
