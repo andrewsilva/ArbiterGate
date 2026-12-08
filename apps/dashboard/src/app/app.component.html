@@ -229,16 +229,16 @@
                   </div>
                   <label class="tiny-check">
                     <input type="checkbox" name="budgetResetSpent" [(ngModel)]="budgetResetSpent" />
-                    Reset spent counter to \$0
+                    Reset spent counter to $0
                   </label>
                 </form>
               } @else if (ov.budget; as b) {
-                <div class="kpi-value mono">\${{ b.remainingUsd.toFixed(4) }}</div>
+                <div class="kpi-value mono">${{ b.remainingUsd.toFixed(4) }}</div>
                 <div class="budget-bar">
                   <div class="budget-fill" [style.width.%]="budgetPercent()"></div>
                 </div>
                 <div class="kpi-sub mono">
-                  spent \${{ b.spentUsd.toFixed(4) }} / \${{ b.limitUsd.toFixed(2) }}
+                  spent ${{ b.spentUsd.toFixed(4) }} / ${{ b.limitUsd.toFixed(2) }}
                 </div>
               } @else {
                 <div class="kpi-value muted">Uncapped</div>
@@ -724,8 +724,8 @@
                 </div>
 
                 <div class="pricing-row mono">
-                  <span>In: \${{ m.pricing.inputPer1MUsd }}/1M</span>
-                  <span>Out: \${{ m.pricing.outputPer1MUsd }}/1M</span>
+                  <span>In: ${{ m.pricing.inputPer1MUsd }}/1M</span>
+                  <span>Out: ${{ m.pricing.outputPer1MUsd }}/1M</span>
                   <span class="muted-cell">v{{ m.pricing.version }}</span>
                 </div>
 
