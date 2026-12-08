@@ -419,7 +419,7 @@ async function main(): Promise<void> {
 
   const gateway = await buildGatewayApp({
     catalog,
-    apiKeys: [{ id: 'demo_key', projectId: 'default', secret: DEMO_API_KEY }],
+    apiKeys: [{ id: 'demo_key', projectId: 'default', secret: DEMO_API_KEY, role: 'admin' }],
     policies: DEMO_POLICIES,
     budgetStore,
     responseCache,

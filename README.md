@@ -7,10 +7,10 @@
 **Intelligent, policy-driven, explainable LLM routing infrastructure for local and cloud AI models.**
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-2563eb.svg)](LICENSE)
+[![Status](https://img.shields.io/badge/Status-v0.1.0--alpha_Active_Development-0284c7.svg)](docs/EVOLUTION.md)
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.0_strict-3178c6.svg)](docs/adr/0003-technology-stack-and-dependency-policy.md)
 [![Dashboard](https://img.shields.io/badge/Admin_UI-Angular_22_Zoneless-dd0031.svg)](apps/dashboard)
 [![Tests](https://img.shields.io/badge/Tests-72_Passing_Across_8_Packages-10b981.svg)](docs/EVOLUTION.md)
-[![Benchmarks](https://img.shields.io/badge/Benchmarks-A_through_E_Measured-f59e0b.svg)](benchmarks/README.md)
 
 *Drop-in OpenAI-compatible inference gateway with deterministic 9-stage routing, fail-closed privacy policies, verifiable Safe Model Escalation, atomic budgets, circuit breakers, OpenTelemetry, optional EvalLoom closed-loop evaluation, and an Angular 22 Admin Console.*
 
@@ -24,19 +24,19 @@
 
 ---
 
-## Why ArbiterGate?
+## Design Principles & Explicit Trade-Offs
 
-Most LLM gateways are either **blind API proxies** (no real routing intelligence) or **opaque black-box routers** (unclear why a model was picked, silent fallback to cloud during local outages, fragile LLM-self-confidence cascades).
+> **Project Maturity:** ArbiterGate is currently an **early-stage (`v0.1.0-alpha`)** open-source project under active development. Core routing, policy enforcement, security isolation, and HTTP benchmarks are tested locally and in CI, while live multi-provider production telemetry and external battle-testing are ongoing.
 
-**ArbiterGate** acts as a deterministic **inference arbiter** built around four engineering guarantees:
+ArbiterGate is designed as a deterministic **inference arbiter** around five concrete architectural choices (each with explicit trade-offs):
 
-| Capability | Typical Proxy / Black-Box Router | ArbiterGate |
+| Design Principle | How ArbiterGate Implements It | Explicit Trade-Off / Limitation |
 |---|---|---|
-| **Routing Explainability** | Opaque score or post-hoc LLM guess | Deterministic `RoutingDecisionTrace` on every request (`x-arbiter-explain: true`) + zero-cost dry-run `POST /v1/routing/simulate` |
-| **Privacy Under Outage (T-01)** | Silent fallback to cloud APIs when local Ollama fails | **Fail-closed (`HTTP 503`)**: `hard_constraint` policies are intersected first; fallback & escalation pools contain **zero** non-compliant models |
-| **Model Cascading / Escalation** | Fragile LLM "are you confident?" prompts | **Verifiable Safe Model Escalation (ADR-0005)**: deterministic validators (`invalid_json`, `schema_mismatch`, `invalid_tool_call`, `length_truncation`), buffered-only, budget & privacy compliant |
-| **Cost vs Quality Optimization** | Static hardcoded rules | Closed-loop `evaluation_driven` routing powered by versioned [EvalLoom](https://github.com/andrewsilva/EvalLoom) `EvaluationProfile`s + sub-millisecond `DeterministicTaskClassifier` |
-| **Core Runtime Footprint** | Heavy vendor SDKs & lock-in | **Zero vendor LLM SDKs** in core runtime — pure Node 22 native `fetch` adapters with SSRF guard, secret redaction, and `0.14–0.24 ms` P99 internal overhead |
+| **Deterministic Explainability** | Every decision emits a `RoutingDecisionTrace` (`x-arbiter-explain: true`) and dry-run `POST /v1/routing/simulate` with exact policy IDs and elimination reasons — zero LLM involvement. | Heuristic task classification falls back to `general` on implicit multilingual phrasing (`42.3%` Macro-F1 on unseen EN/PT-BR/ES holdout vs `97.5%` explicit) unless callers send trusted `x-arbiter-task` headers or plug in a custom `TaskClassifierPort`. |
+| **Fail-Closed Privacy (T-01)** | `hard_constraint` policies are intersected first using strictly trusted context (never prompt text); fallback & escalation pools contain **zero** non-compliant models (`HTTP 503` on restricted local outage). | Prioritizes strict compliance over availability when all compliant local models are down — by design, restricted data never silently fails over to cloud. |
+| **Verifiable Safe Escalation (ADR-0005)** | Escalation triggers only on deterministic contract checks (`invalid_json`, `schema_mismatch`, `invalid_tool_call`, `length_truncation`), strictly in buffered mode, bounded by `maxHops`, budget, and policies. | Does not escalate streaming (`stream: true`) responses after the first chunk (ADR-0004) and does not detect semantic hallucinations on valid free-form prose. |
+| **Multi-Tenant & Admin RBAC (T-07)** | Project API keys are strictly isolated for budgets, response cache partitions, and decision feeds; global policy and circuit-breaker mutations require `role: 'admin'` (`403 admin_required` otherwise). | Currently uses hashed API key entries + Drizzle/Valkey stores; enterprise OIDC/SSO admin login is not yet implemented. |
+| **Zero-SDK Core Runtime** | Native Node.js 22 `fetch` provider adapters with SSRF guard, redirect blocking, and secret redaction (`0.14–0.24 ms` P99 internal overhead). | Provider-specific beta features outside the normalized OpenAI contract must be passed via `x_arbiter.providerOptions`. |
 
 ---
 
@@ -66,7 +66,7 @@ flowchart LR
 
 ## Angular 22 Admin Dashboard Tour
 
-ArbiterGate ships with a production-ready **Angular 22 zoneless signals console** (`apps/dashboard`) so engineers and compliance teams can inspect, simulate, and govern routing live without editing config files.
+ArbiterGate ships with an **Angular 22 zoneless signals console** (`apps/dashboard`) so engineers and compliance teams can inspect, simulate, and manage routing live (read/simulate with project keys; global policy & circuit mutations require an admin key).
 
 ### 1. Overview, Live Budgets, Cache & Decision Trace Inspector
 Real-time KPIs (local vs cloud fleet, circuit breaker health, project budget ceiling & spend bar, semantic cache hit rate, loaded EvalLoom profile) and a project-scoped live decision feed — click any row to inspect its exact `RoutingDecisionTrace`, `taskClassification` signals, fallback chain, and eliminated candidates:
@@ -195,17 +195,24 @@ pnpm exec tsx examples/evalloom-closed-loop/index.ts    # EvalLoom EvaluationPro
 
 ## Reproducible Benchmarks (A – E)
 
-Every benchmark in ArbiterGate is **reproducible via a single command** and publishes real measured hardware/OS/Node metadata alongside honest limitations in [`benchmarks/reports/`](benchmarks/reports).
+Every benchmark is **reproducible via a single command** and explicitly separates **live runtime measurements** from **calibrated dry-run routing simulations** in [`benchmarks/reports/`](benchmarks/reports).
 
-| Benchmark | Command | Headline Measured Results | Full Report |
+### 1. Live Runtime & Local HTTP Benchmarks (Measured Directly)
+
+| Benchmark | Command | Measured Results (`AMD Ryzen 5 7600`, Node `v22.23.1`) | Full Report |
 |---|---|---|---|
 | **A — Gateway Overhead** | `pnpm bench:a` | Internal gateway overhead: **`0.14–0.24 ms` P99** buffered (`1,103–1,420 req/s` at conc 10–200), **`0.09–1.06 ms` P99** SSE streaming (`1,478–1,526 req/s`) | [Report A](benchmarks/reports/benchmark-a-overhead.md) |
-| **B — Cost vs Quality** | `pnpm bench:b` | `local-first+escalation` recovers **+10.0 pts** pass rate (`80.0% → 90.0%`) at **93.6% cost savings** vs premium; `evaluation-driven+escalation` matches premium pass rate (`91.7%`) at **50.3% savings** & **`0.0%` regret** | [Report B](benchmarks/reports/benchmark-b-cost-quality.md) |
-| **C — Resilience & Faults** | `pnpm bench:c` | Primary HTTP 500/429 failover: **`50/50 (100%)`** success, **`1.06x`** bounded retry amplification; Restricted local outage (T-01): **`30/30` fail-closed (`0` cloud leaks)**; Mid-stream SSE drop (T-08): **`20/20` clean `event: error`**, `0` post-first-chunk fallbacks | [Report C](benchmarks/reports/benchmark-c-resilience.md) |
-| **D — Hybrid Local vs Cloud** | `pnpm bench:d` | Enterprise 100-request mix (30% restricted / 70% public): **61.9% cheaper** than cloud-only (including amortized local GPU+power cost), **`90.2%`** avg quality vs `79.3%` local-only, **`0` restricted leaks** | [Report D](benchmarks/reports/benchmark-d-hybrid-local-cloud.md) |
-| **E — Routing Intelligence** | `pnpm bench:e` | `DeterministicTaskClassifier`: **`97.5%` Macro-F1** at **`0.011 ms` P50** (`$0.00` cost); Project-scoped cache: **`0.0%` false-hit rate** in `exact` and `semantic@0.92` vs `41.2%` at intentionally loose `0.70` | [Report E](benchmarks/reports/benchmark-e-routing-intelligence.md) |
+| **C — Resilience & Faults** | `pnpm bench:c` | Primary HTTP 500/429 failover: **`50/50 (100%)`** success, **`1.06x`** retry amplification; Restricted local outage (T-01): **`30/30` fail-closed (`0` cloud leaks)**; Mid-stream SSE drop (T-08): **`20/20` clean `event: error`**, `0` post-first-chunk fallbacks | [Report C](benchmarks/reports/benchmark-c-resilience.md) |
+| **E — Classifier & Cache** | `pnpm bench:e` | `DeterministicTaskClassifier` (`0.008 ms` P50, `$0`): **`97.5%` Macro-F1** on explicit split, **`42.3%` Macro-F1** (`80–100%` precision, conservative fallback to `general`) on **unseen multilingual holdout (EN / PT-BR / ES)**; Project-scoped cache: **`0.0%` false-hit rate** in `exact` and `semantic@0.92` vs `41.2%` at loose `0.70` | [Report E](benchmarks/reports/benchmark-e-routing-intelligence.md) |
 
-> *Honesty Note:* Benchmarks A, C, and E execute live HTTP / core pipelines on local Node.js 22 (`AMD Ryzen 5 7600`, Windows x64); Benchmarks B and D execute the real `RoutingEngine`, `DeterministicTaskClassifier`, and `executeWithSafeEscalation` against deterministic calibrated cost/quality models (including amortized local GPU/electricity cost rather than pretending local inference is `$0`). Full caveats are documented inside each report.
+### 2. Routing Policy & Hybrid Cost Models (Calibrated Dry-Run + `--live` Real-Model Runners)
+
+> **Important Disclosure:** Default runs of Benchmarks B and D execute the real `RoutingEngine`, `DeterministicTaskClassifier`, and `executeWithSafeEscalation` against **calibrated dry-run model curves** (including amortized local GPU+power cost) to verify routing mechanics without API spend. They are **not** empirical measurements of live LLMs — run with `-- --live` against your own Ollama + cloud API keys in `.env` to collect real model measurements.
+
+| Benchmark | Dry-Run / Live Commands | Calibrated Dry-Run Summary (`N=400` / `N=100`) | Full Report |
+|---|---|---|---|
+| **B — Cost vs Quality** | `pnpm bench:b` · `pnpm bench:b -- --live` | `always-premium`: `97.3%` (`$2.376`) · `always-economy`: `90.8%` (`$0.183`, `6.5%` regret) · `always-local`: `76.0%` (`$0.017`) · `evaluation-driven+escalation`: **`95.3%` pass rate**, **`49.2%` cost savings vs premium**, **`2.0%` regret** | [Report B](benchmarks/reports/benchmark-b-cost-quality.md) |
+| **D — Hybrid Local vs Cloud** | `pnpm bench:d` · `pnpm bench:d -- --live` | 100-request enterprise mix (30% restricted / 70% public): **`0` restricted cloud leaks**, **`61.9%`** cheaper than cloud-only (including amortized local GPU/electricity cost), `90.2%` modeled quality vs `79.3%` local-only | [Report D](benchmarks/reports/benchmark-d-hybrid-local-cloud.md) |
 
 ---
 

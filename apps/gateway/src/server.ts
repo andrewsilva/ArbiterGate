@@ -45,7 +45,10 @@ async function main(): Promise<void> {
 
   const config = loadEnvConfig();
   const catalog = createCatalogFromEnv(config);
-  const apiKeys = parseApiKeyEntries(config.ARBITERGATE_API_KEYS);
+  const apiKeys = parseApiKeyEntries(
+    config.ARBITERGATE_API_KEYS,
+    config.ARBITERGATE_ADMIN_API_KEYS
+  );
   const policies = loadPoliciesFromEnv(config);
 
   const cleanups: Array<() => Promise<void>> = [];

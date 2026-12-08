@@ -1,7 +1,8 @@
 {
   "benchmark": "Benchmark E — Routing Intelligence, Classification Overhead & Cache False-Hit Rate",
-  "datasetVersion": "stratified-80-v1.0.0",
-  "generatedAt": "2026-12-08T21:38:04.743Z",
+  "inDistributionDatasetVersion": "stratified-80-explicit-v1.0.0",
+  "holdoutDatasetVersion": "multilingual-holdout-80-v1.0.0",
+  "generatedAt": "2026-12-08T23:07:17.428Z",
   "environment": {
     "nodeVersion": "v22.23.1",
     "platform": "win32 10.0.26200 (x64)",
@@ -9,71 +10,140 @@
   },
   "classifier": {
     "implementation": "DeterministicTaskClassifier",
-    "sampleSize": 80,
-    "accuracy": 0.975,
-    "macroF1": 0.9748,
-    "latencyP50Ms": 0.011,
-    "latencyP95Ms": 0.029,
-    "latencyP99Ms": 0.245,
-    "classificationCostUsd": 0,
-    "perCategory": [
-      {
-        "category": "classification",
-        "precision": 1,
-        "recall": 1,
-        "f1": 1,
-        "support": 10
-      },
-      {
-        "category": "extraction",
-        "precision": 1,
-        "recall": 1,
-        "f1": 1,
-        "support": 10
-      },
-      {
-        "category": "summarization",
-        "precision": 1,
-        "recall": 1,
-        "f1": 1,
-        "support": 10
-      },
-      {
-        "category": "coding",
-        "precision": 1,
-        "recall": 1,
-        "f1": 1,
-        "support": 10
-      },
-      {
-        "category": "reasoning",
-        "precision": 1,
-        "recall": 1,
-        "f1": 1,
-        "support": 10
-      },
-      {
-        "category": "tool_calling",
-        "precision": 1,
-        "recall": 0.8,
-        "f1": 0.8889,
-        "support": 10
-      },
-      {
-        "category": "creative",
-        "precision": 1,
-        "recall": 1,
-        "f1": 1,
-        "support": 10
-      },
-      {
-        "category": "general",
-        "precision": 0.8333,
-        "recall": 1,
-        "f1": 0.9091,
-        "support": 10
-      }
-    ]
+    "inDistribution": {
+      "sampleSize": 80,
+      "accuracy": 0.975,
+      "macroF1": 0.9748,
+      "latencyP50Ms": 0.007,
+      "latencyP95Ms": 0.02,
+      "latencyP99Ms": 0.029,
+      "classificationCostUsd": 0,
+      "perCategory": [
+        {
+          "category": "classification",
+          "precision": 1,
+          "recall": 1,
+          "f1": 1,
+          "support": 10
+        },
+        {
+          "category": "extraction",
+          "precision": 1,
+          "recall": 1,
+          "f1": 1,
+          "support": 10
+        },
+        {
+          "category": "summarization",
+          "precision": 1,
+          "recall": 1,
+          "f1": 1,
+          "support": 10
+        },
+        {
+          "category": "coding",
+          "precision": 1,
+          "recall": 1,
+          "f1": 1,
+          "support": 10
+        },
+        {
+          "category": "reasoning",
+          "precision": 1,
+          "recall": 1,
+          "f1": 1,
+          "support": 10
+        },
+        {
+          "category": "tool_calling",
+          "precision": 1,
+          "recall": 0.8,
+          "f1": 0.8889,
+          "support": 10
+        },
+        {
+          "category": "creative",
+          "precision": 1,
+          "recall": 1,
+          "f1": 1,
+          "support": 10
+        },
+        {
+          "category": "general",
+          "precision": 0.8333,
+          "recall": 1,
+          "f1": 0.9091,
+          "support": 10
+        }
+      ]
+    },
+    "unseenMultilingualHoldout": {
+      "sampleSize": 80,
+      "accuracy": 0.4125,
+      "macroF1": 0.4232,
+      "latencyP50Ms": 0.008,
+      "latencyP95Ms": 0.023,
+      "latencyP99Ms": 0.546,
+      "classificationCostUsd": 0,
+      "perCategory": [
+        {
+          "category": "classification",
+          "precision": 1,
+          "recall": 0.1,
+          "f1": 0.1818,
+          "support": 10
+        },
+        {
+          "category": "extraction",
+          "precision": 1,
+          "recall": 0.2,
+          "f1": 0.3333,
+          "support": 10
+        },
+        {
+          "category": "summarization",
+          "precision": 1,
+          "recall": 0.1,
+          "f1": 0.1818,
+          "support": 10
+        },
+        {
+          "category": "coding",
+          "precision": 0.8,
+          "recall": 0.4,
+          "f1": 0.5333,
+          "support": 10
+        },
+        {
+          "category": "reasoning",
+          "precision": 1,
+          "recall": 0.2,
+          "f1": 0.3333,
+          "support": 10
+        },
+        {
+          "category": "tool_calling",
+          "precision": 1,
+          "recall": 0.9,
+          "f1": 0.9474,
+          "support": 10
+        },
+        {
+          "category": "creative",
+          "precision": 1,
+          "recall": 0.4,
+          "f1": 0.5714,
+          "support": 10
+        },
+        {
+          "category": "general",
+          "precision": 0.1786,
+          "recall": 1,
+          "f1": 0.303,
+          "support": 10
+        }
+      ]
+    }
   },
   "responseCache": [
     {
@@ -111,7 +181,8 @@
     }
   ],
   "limitations": [
-    "DeterministicTaskClassifier uses zero-cost structural + weighted lexical heuristics (< 0.1 ms, $0 cost); ambiguous domain-specific phrasing without keywords falls back to \"general\" unless explicit x-arbiter-task is supplied.",
-    "Semantic cache evaluation intentionally includes a looser threshold (0.70) alongside the default strict threshold (0.92) to demonstrate false-hit risk honestly on adversarial near-miss queries."
+    "The in-distribution split uses explicit task verbs and therefore represents an upper bound; the unseen multilingual holdout split (EN / PT-BR / ES natural implicit prompts) measures realistic out-of-distribution generalization.",
+    "DeterministicTaskClassifier intentionally runs at < 0.1 ms and $0 cost using structural signals + lightweight lexical patterns; implicit phrasing without explicit keywords falls back to \"general\" unless callers pass trusted `x-arbiter-task` headers or plug in a local embedding/ONNX classifier via `TaskClassifierPort`.",
+    "Semantic cache evaluation intentionally includes a looser threshold (0.70) alongside the strict default (0.92) to expose false-hit risk honestly on adversarial near-miss queries."
   ]
 }

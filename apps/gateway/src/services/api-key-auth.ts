@@ -1,19 +1,25 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 
+export type ApiKeyRole = 'project' | 'admin';
+
 export interface ApiKeyEntry {
   id: string;
   projectId: string;
   secret: string;
+  /** Least-privilege default: 'project'. Global policy/circuit mutations require 'admin'. */
+  role?: ApiKeyRole;
 }
 
 export interface AuthContext {
   keyId: string;
   projectId: string;
+  role: ApiKeyRole;
 }
 
 interface HashedKeyRecord {
   id: string;
   projectId: string;
+  role: ApiKeyRole;
   digest: Buffer;
 }
 
@@ -30,6 +36,7 @@ export class ApiKeyAuthenticator {
       .map((entry) => ({
         id: entry.id,
         projectId: entry.projectId,
+        role: entry.role ?? 'project',
         digest: sha256(entry.secret.trim()),
       }));
   }
@@ -48,7 +55,7 @@ export class ApiKeyAuthenticator {
     // Constant-time scan over all configured keys to avoid timing leaks on key count/position.
     for (const record of this.records) {
       if (timingSafeEqual(candidateDigest, record.digest)) {
-        matched = { keyId: record.id, projectId: record.projectId };
+        matched = { keyId: record.id, projectId: record.projectId, role: record.role };
       }
     }
 

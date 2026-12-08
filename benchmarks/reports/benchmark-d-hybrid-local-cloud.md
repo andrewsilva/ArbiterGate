@@ -1,6 +1,8 @@
-# Benchmark D — Hybrid Local vs Cloud Inference
+# Benchmark D — Hybrid Local vs Cloud Inference (Calibrated Dry-Run Simulation)
 
-- **Generated:** 2026-12-08T21:38:03.445Z
+> **Execution Mode:** `CALIBRATED_SIMULATION (reference hardware/pricing model — NOT live LLM inference)`
+
+- **Generated:** 2026-12-08T23:07:16.545Z
 - **Workload:** `enterprise-hybrid-100-v1.0.0` (100 requests: 30% `restricted` + 70% `public` across classification, extraction, coding, reasoning)
 - **Host:** Node v22.23.1 · win32 10.0.26200 (x64) · AMD Ryzen 5 7600 6-Core Processor               (31.2 GB RAM)
 
@@ -25,5 +27,5 @@
 
 ## Honest Limitations
 
+- DRY-RUN SIMULATION DISCLOSURE: Unless run with `--live`, throughput/VRAM/TTFT and quality numbers are calibrated reference models rather than live hardware measurements. Run `pnpm bench:d -- --live` to measure real TTFT and tokens/sec on your own Ollama + cloud providers.
 - Local inference is explicitly costed using amortized workstation GPU + electricity pricing ($0.04 input / $0.08 output per 1M tokens) rather than falsely assuming $0.00.
-- Throughput/VRAM/TTFT profiles represent calibrated reference figures for Qwen 2.5 7B Q4_K_M on mid-tier 8–12GB consumer GPU alongside published cloud API tiers; real local measurements depend on your Ollama hardware.

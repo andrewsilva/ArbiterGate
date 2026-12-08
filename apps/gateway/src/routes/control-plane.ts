@@ -154,11 +154,22 @@ export function registerControlPlaneRoutes(
           200: PoliciesListResponseSchema,
           400: OpenAIErrorResponseSchema,
           401: OpenAIErrorResponseSchema,
+          403: OpenAIErrorResponseSchema,
           409: OpenAIErrorResponseSchema,
         },
       },
     },
     async (request, reply) => {
+      if (request.authContext?.role !== 'admin') {
+        return reply.status(403).send({
+          error: {
+            message: 'Forbidden: global policy mutations require an admin API key.',
+            type: 'permission_error',
+            param: null,
+            code: 'admin_required',
+          },
+        });
+      }
       try {
         const updated = options.policyEngine.upsertPolicy(request.body);
         return reply.status(200).send({
@@ -192,11 +203,22 @@ export function registerControlPlaneRoutes(
         response: {
           200: PoliciesListResponseSchema,
           401: OpenAIErrorResponseSchema,
+          403: OpenAIErrorResponseSchema,
           404: OpenAIErrorResponseSchema,
         },
       },
     },
     async (request, reply) => {
+      if (request.authContext?.role !== 'admin') {
+        return reply.status(403).send({
+          error: {
+            message: 'Forbidden: global policy mutations require an admin API key.',
+            type: 'permission_error',
+            param: null,
+            code: 'admin_required',
+          },
+        });
+      }
       const removed = options.policyEngine.deletePolicy(request.params.policyId);
       if (!removed) {
         return reply.status(404).send({
@@ -227,10 +249,21 @@ export function registerControlPlaneRoutes(
           200: CircuitActionResponseSchema,
           400: OpenAIErrorResponseSchema,
           401: OpenAIErrorResponseSchema,
+          403: OpenAIErrorResponseSchema,
         },
       },
     },
     async (request, reply) => {
+      if (request.authContext?.role !== 'admin') {
+        return reply.status(403).send({
+          error: {
+            message: 'Forbidden: global circuit breaker mutations require an admin API key.',
+            type: 'permission_error',
+            param: null,
+            code: 'admin_required',
+          },
+        });
+      }
       const { action, target } = request.body;
       if (action === 'reset_all') {
         options.circuitBreaker.reset();

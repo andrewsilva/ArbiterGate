@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import { dirname, resolve } from 'node:path';
@@ -10,6 +11,14 @@ import {
   PolicyEngine,
   RoutingEngine,
 } from '@arbitergate/core';
+import {
+  AnthropicAdapter,
+  OllamaAdapter,
+  createDeepSeekAdapter,
+  type ProviderAdapter,
+} from '@arbitergate/providers';
+
+const IS_LIVE_MODE = process.argv.includes('--live');
 
 interface HybridTierSpec {
   id: string;
@@ -91,7 +100,95 @@ const DESCRIPTORS: ModelDescriptor[] = TIERS.map((t, idx) => ({
   tags: [t.tier],
 }));
 
+async function probeLiveTierSpeed(
+  adapter: ProviderAdapter,
+  modelId: string,
+  providerModelId: string
+): Promise<{ ttftMs: number; totalMs: number; tokensPerSec: number; outputTokens: number }> {
+  const start = performance.now();
+  let ttftMs = 0;
+  let chunkCount = 0;
+  let usageCompletionTokens = 0;
+
+  for await (const chunk of adapter.stream(
+    {
+      model: modelId,
+      stream: true,
+      max_tokens: 96,
+      temperature: 0,
+      messages: [
+        {
+          role: 'user',
+          content: 'Explain in 3 concise sentences why fail-closed privacy policies matter in LLM gateways.',
+        },
+      ],
+    },
+    { modelOverride: providerModelId, responseModelId: modelId, timeoutMs: 30_000 }
+  )) {
+    if (ttftMs === 0) {
+      ttftMs = Math.round(performance.now() - start);
+    }
+    if (chunk.choices[0]?.delta?.content) {
+      chunkCount++;
+    }
+    if (chunk.usage?.completion_tokens) {
+      usageCompletionTokens = chunk.usage.completion_tokens;
+    }
+  }
+  const totalMs = Math.max(1, Math.round(performance.now() - start));
+  const estTokens = usageCompletionTokens || Math.max(1, chunkCount);
+  const genSec = Math.max(0.01, (totalMs - ttftMs) / 1000);
+  return {
+    ttftMs,
+    totalMs,
+    outputTokens: estTokens,
+    tokensPerSec: Math.round((estTokens / genSec) * 10) / 10,
+  };
+}
+
 async function main(): Promise<void> {
+  const liveMeasuredTiers: Array<{
+    modelId: string;
+    ttftMs: number;
+    totalMs: number;
+    tokensPerSec: number;
+    outputTokens: number;
+  }> = [];
+
+  if (IS_LIVE_MODE) {
+    const envPath = resolve(dirname(fileURLToPath(import.meta.url)), '../.env');
+    if (existsSync(envPath)) {
+      process.loadEnvFile(envPath);
+    }
+    if ((process.env['OLLAMA_ENABLED'] ?? 'true') === 'true') {
+      const ollama = new OllamaAdapter({
+        baseUrl: process.env['OLLAMA_BASE_URL'] || 'http://127.0.0.1:11434',
+      });
+      const m = await probeLiveTierSpeed(ollama, 'ollama/qwen2.5:7b', 'qwen2.5:7b');
+      liveMeasuredTiers.push({ modelId: 'ollama/qwen2.5:7b', ...m });
+    }
+    if (process.env['DEEPSEEK_API_KEY']) {
+      const deepseek = createDeepSeekAdapter({
+        apiKey: process.env['DEEPSEEK_API_KEY'],
+        baseUrl: process.env['DEEPSEEK_BASE_URL'] || 'https://api.deepseek.com/v1',
+      });
+      const m = await probeLiveTierSpeed(deepseek, 'deepseek/deepseek-chat', 'deepseek-chat');
+      liveMeasuredTiers.push({ modelId: 'deepseek/deepseek-chat', ...m });
+    }
+    if (process.env['ANTHROPIC_API_KEY']) {
+      const anthropic = new AnthropicAdapter({
+        apiKey: process.env['ANTHROPIC_API_KEY'],
+        baseUrl: process.env['ANTHROPIC_BASE_URL'] || 'https://api.anthropic.com',
+      });
+      const m = await probeLiveTierSpeed(
+        anthropic,
+        'anthropic/claude-sonnet-4-5',
+        'claude-sonnet-4-5'
+      );
+      liveMeasuredTiers.push({ modelId: 'anthropic/claude-sonnet-4-5', ...m });
+    }
+  }
+
   const registry = new ModelRegistry(DESCRIPTORS);
   const categories: Array<'classification' | 'extraction' | 'coding' | 'reasoning'> = [
     'classification',
@@ -204,8 +301,13 @@ async function main(): Promise<void> {
     localOnlyQualitySum += TIERS[0]!.qualityByCategory[s.category];
   }
 
+  const executionMode = IS_LIVE_MODE
+    ? 'LIVE_SPEED_PROBES_PLUS_ROUTING_SIMULATION'
+    : 'CALIBRATED_SIMULATION (reference hardware/pricing model — NOT live LLM inference)';
+
   const report = {
     benchmark: 'Benchmark D — Hybrid Local vs Cloud Inference Trade-Offs',
+    executionMode,
     datasetVersion: 'enterprise-hybrid-100-v1.0.0',
     generatedAt: new Date().toISOString(),
     environment: {
@@ -215,6 +317,7 @@ async function main(): Promise<void> {
       totalMemoryGb: Math.round((os.totalmem() / 1024 ** 3) * 10) / 10,
     },
     tiers: TIERS,
+    liveMeasuredTiers,
     hybridSummary: {
       totalRequests: scenarios.length,
       restrictedRequests: scenarios.filter((s) => s.sensitivity === 'restricted').length,
@@ -233,18 +336,33 @@ async function main(): Promise<void> {
         Math.round(((cloudOnlyTotalCost - hybridTotalCost) / cloudOnlyTotalCost) * 10_000) / 100,
     },
     limitations: [
+      'DRY-RUN SIMULATION DISCLOSURE: Unless run with `--live`, throughput/VRAM/TTFT and quality numbers are calibrated reference models rather than live hardware measurements. Run `pnpm bench:d -- --live` to measure real TTFT and tokens/sec on your own Ollama + cloud providers.',
       'Local inference is explicitly costed using amortized workstation GPU + electricity pricing ($0.04 input / $0.08 output per 1M tokens) rather than falsely assuming $0.00.',
-      'Throughput/VRAM/TTFT profiles represent calibrated reference figures for Qwen 2.5 7B Q4_K_M on mid-tier 8–12GB consumer GPU alongside published cloud API tiers; real local measurements depend on your Ollama hardware.',
     ],
   };
 
   const md = [
-    '# Benchmark D — Hybrid Local vs Cloud Inference',
+    `# Benchmark D — Hybrid Local vs Cloud Inference (${IS_LIVE_MODE ? 'Live Probes + Hybrid Routing' : 'Calibrated Dry-Run Simulation'})`,
+    '',
+    `> **Execution Mode:** \`${executionMode}\``,
     '',
     `- **Generated:** ${report.generatedAt}`,
     `- **Workload:** \`${report.datasetVersion}\` (100 requests: 30% \`restricted\` + 70% \`public\` across classification, extraction, coding, reasoning)`,
     `- **Host:** Node ${report.environment.nodeVersion} · ${report.environment.platform} · ${report.environment.cpu} (${report.environment.totalMemoryGb} GB RAM)`,
     '',
+    ...(liveMeasuredTiers.length > 0
+      ? [
+          '## Live Measured Streaming Speed (`--live`)',
+          '',
+          '| Model | Measured TTFT | Total Latency | Output Tokens | Measured Speed |',
+          '|---|---:|---:|---:|---:|',
+          ...liveMeasuredTiers.map(
+            (m) =>
+              `| \`${m.modelId}\` | ${m.ttftMs} ms | ${m.totalMs} ms | ${m.outputTokens} | ${m.tokensPerSec} tok/s |`
+          ),
+          '',
+        ]
+      : []),
     '## Tier Reference Profiles (Including Amortized Local Infrastructure Cost)',
     '',
     '| Model | Tier | Format / API | Tokens/sec | TTFT | VRAM | Amortized Cost (In/Out per 1M) |',

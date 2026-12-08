@@ -33,6 +33,7 @@ const EnvSchema = z.object({
     .optional()
     .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined)),
   ARBITERGATE_API_KEYS: z.string().default(''),
+  ARBITERGATE_ADMIN_API_KEYS: z.string().default(''),
   ARBITERGATE_POLICIES_JSON: z.string().optional(),
   ALLOW_PRIVATE_PROVIDER_HOSTS: z
     .enum(['true', 'false'])
@@ -126,18 +127,41 @@ export function parseCsvList(raw: string): string[] {
     .filter((entry) => entry.length > 0);
 }
 
-export function parseApiKeyEntries(raw: string): ApiKeyEntry[] {
-  return parseCsvList(raw).map((entry, idx) => {
+export function parseApiKeyEntries(raw: string, adminRaw = ''): ApiKeyEntry[] {
+  const projectKeys: ApiKeyEntry[] = parseCsvList(raw).map((entry, idx) => {
+    // Supports "admin:<projectId>:<secret>", "<projectId>:<secret>", or "<secret>"
+    const parts = entry.split(':');
+    if (parts.length >= 3 && parts[0]?.trim().toLowerCase() === 'admin') {
+      const projectId = parts[1]!.trim() || 'default';
+      const secret = parts.slice(2).join(':').trim();
+      if (secret) {
+        return { id: `env_admin_key_${idx}`, projectId, secret, role: 'admin' };
+      }
+    }
     const colonIndex = entry.indexOf(':');
     if (colonIndex > 0) {
       const projectId = entry.slice(0, colonIndex).trim();
       const secret = entry.slice(colonIndex + 1).trim();
       if (projectId && secret) {
-        return { id: `env_key_${idx}`, projectId, secret };
+        return { id: `env_key_${idx}`, projectId, secret, role: 'project' };
       }
     }
-    return { id: `env_key_${idx}`, projectId: 'default', secret: entry };
+    return { id: `env_key_${idx}`, projectId: 'default', secret: entry, role: 'project' };
   });
+
+  const adminKeys: ApiKeyEntry[] = parseCsvList(adminRaw).map((entry, idx) => {
+    const colonIndex = entry.indexOf(':');
+    if (colonIndex > 0) {
+      const projectId = entry.slice(0, colonIndex).trim();
+      const secret = entry.slice(colonIndex + 1).trim();
+      if (projectId && secret) {
+        return { id: `env_admin_${idx}`, projectId, secret, role: 'admin' };
+      }
+    }
+    return { id: `env_admin_${idx}`, projectId: 'default', secret: entry, role: 'admin' };
+  });
+
+  return [...projectKeys, ...adminKeys];
 }
 
 function buildDefaultDescriptor(

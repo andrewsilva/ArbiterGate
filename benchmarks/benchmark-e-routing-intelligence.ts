@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +8,17 @@ import { DeterministicTaskClassifier, InMemoryResponseCache } from '@arbitergate
 interface LabeledPrompt {
   expected: TaskCategory;
   request: ChatCompletionRequest;
+}
+
+interface HoldoutDatasetFile {
+  version: string;
+  description: string;
+  items: Array<{
+    lang: string;
+    expected: TaskCategory;
+    content: string;
+    withTool?: boolean;
+  }>;
 }
 
 const LABELED_SPLIT: LabeledPrompt[] = [
@@ -275,14 +286,10 @@ function evaluateCacheMode(mode: 'exact' | 'semantic', threshold: number) {
   };
 }
 
-async function main(): Promise<void> {
-  const classifier = new DeterministicTaskClassifier();
-
-  // Warmup
-  for (const item of LABELED_SPLIT) {
-    classifier.classify(item.request);
-  }
-
+function evaluateClassifierSplit(
+  classifier: DeterministicTaskClassifier,
+  split: LabeledPrompt[]
+) {
   const categories: TaskCategory[] = [
     'classification',
     'extraction',
@@ -299,7 +306,7 @@ async function main(): Promise<void> {
   const fn = new Map<TaskCategory, number>(categories.map((c) => [c, 0]));
   const latenciesMs: number[] = [];
 
-  for (const item of LABELED_SPLIT) {
+  for (const item of split) {
     const start = performance.now();
     const pred = classifier.classify(item.request);
     latenciesMs.push(performance.now() - start);
@@ -332,9 +339,45 @@ async function main(): Promise<void> {
     Math.round((perCategory.reduce((acc, c) => acc + c.f1, 0) / perCategory.length) * 10_000) /
     10_000;
   const accuracy =
-    Math.round(
-      ([...tp.values()].reduce((a, b) => a + b, 0) / LABELED_SPLIT.length) * 10_000
-    ) / 10_000;
+    Math.round(([...tp.values()].reduce((a, b) => a + b, 0) / split.length) * 10_000) / 10_000;
+
+  return {
+    sampleSize: split.length,
+    accuracy,
+    macroF1,
+    latencyP50Ms: percentile(latenciesMs, 50),
+    latencyP95Ms: percentile(latenciesMs, 95),
+    latencyP99Ms: percentile(latenciesMs, 99),
+    classificationCostUsd: 0,
+    perCategory,
+  };
+}
+
+async function main(): Promise<void> {
+  const classifier = new DeterministicTaskClassifier();
+  const baseDir = dirname(fileURLToPath(import.meta.url));
+
+  const holdoutRaw = JSON.parse(
+    await readFile(resolve(baseDir, 'datasets/classifier-holdout-multilingual-v1.json'), 'utf8')
+  ) as HoldoutDatasetFile;
+  const holdoutSplit: LabeledPrompt[] = holdoutRaw.items.map((item, idx) => ({
+    expected: item.expected,
+    request: {
+      model: 'auto',
+      messages: [{ role: 'user', content: item.content }],
+      ...(item.withTool
+        ? { tools: [{ type: 'function', function: { name: `holdout_tool_${idx}` } }] }
+        : {}),
+    },
+  }));
+
+  // Warmup
+  for (const item of LABELED_SPLIT) {
+    classifier.classify(item.request);
+  }
+
+  const inDistribution = evaluateClassifierSplit(classifier, LABELED_SPLIT);
+  const unseenMultilingualHoldout = evaluateClassifierSplit(classifier, holdoutSplit);
 
   const cacheExact = evaluateCacheMode('exact', 1.0);
   const cacheSemanticStrict = evaluateCacheMode('semantic', 0.92);
@@ -342,7 +385,8 @@ async function main(): Promise<void> {
 
   const report = {
     benchmark: 'Benchmark E — Routing Intelligence, Classification Overhead & Cache False-Hit Rate',
-    datasetVersion: 'stratified-80-v1.0.0',
+    inDistributionDatasetVersion: 'stratified-80-explicit-v1.0.0',
+    holdoutDatasetVersion: holdoutRaw.version,
     generatedAt: new Date().toISOString(),
     environment: {
       nodeVersion: process.version,
@@ -351,19 +395,14 @@ async function main(): Promise<void> {
     },
     classifier: {
       implementation: 'DeterministicTaskClassifier',
-      sampleSize: LABELED_SPLIT.length,
-      accuracy,
-      macroF1,
-      latencyP50Ms: percentile(latenciesMs, 50),
-      latencyP95Ms: percentile(latenciesMs, 95),
-      latencyP99Ms: percentile(latenciesMs, 99),
-      classificationCostUsd: 0,
-      perCategory,
+      inDistribution,
+      unseenMultilingualHoldout,
     },
     responseCache: [cacheExact, cacheSemanticStrict, cacheSemanticLoose],
     limitations: [
-      'DeterministicTaskClassifier uses zero-cost structural + weighted lexical heuristics (< 0.1 ms, $0 cost); ambiguous domain-specific phrasing without keywords falls back to "general" unless explicit x-arbiter-task is supplied.',
-      'Semantic cache evaluation intentionally includes a looser threshold (0.70) alongside the default strict threshold (0.92) to demonstrate false-hit risk honestly on adversarial near-miss queries.',
+      'The in-distribution split uses explicit task verbs and therefore represents an upper bound; the unseen multilingual holdout split (EN / PT-BR / ES natural implicit prompts) measures realistic out-of-distribution generalization.',
+      'DeterministicTaskClassifier intentionally runs at < 0.1 ms and $0 cost using structural signals + lightweight lexical patterns; implicit phrasing without explicit keywords falls back to "general" unless callers pass trusted `x-arbiter-task` headers or plug in a local embedding/ONNX classifier via `TaskClassifierPort`.',
+      'Semantic cache evaluation intentionally includes a looser threshold (0.70) alongside the strict default (0.92) to expose false-hit risk honestly on adversarial near-miss queries.',
     ],
   };
 
@@ -371,17 +410,20 @@ async function main(): Promise<void> {
     '# Benchmark E — Routing Intelligence, Classification Overhead & Cache False-Hit Rate',
     '',
     `- **Generated:** ${report.generatedAt}`,
-    `- **Classifier Dataset:** \`${report.datasetVersion}\` (${LABELED_SPLIT.length} labeled prompts across 8 categories)`,
     `- **Host:** Node ${report.environment.nodeVersion} · ${report.environment.platform} · ${report.environment.cpu}`,
     '',
-    '## 1. DeterministicTaskClassifier Quality & Latency Overhead',
+    '## 1. DeterministicTaskClassifier — In-Distribution vs Unseen Multilingual Holdout (EN / PT-BR / ES)',
     '',
-    `- **Overall Accuracy:** ${(accuracy * 100).toFixed(1)}% · **Macro-F1:** ${(macroF1 * 100).toFixed(1)}%`,
-    `- **Classification Latency:** P50 \`${report.classifier.latencyP50Ms} ms\` · P95 \`${report.classifier.latencyP95Ms} ms\` · P99 \`${report.classifier.latencyP99Ms} ms\` · **Cost:** \`$0.00\``,
+    '| Evaluation Split | Samples | Accuracy | Macro-F1 | Latency P50 | Latency P99 | Cost |',
+    '|---|---:|---:|---:|---:|---:|---:|',
+    `| In-Distribution Explicit (\`${report.inDistributionDatasetVersion}\`) | ${inDistribution.sampleSize} | ${(inDistribution.accuracy * 100).toFixed(1)}% | ${(inDistribution.macroF1 * 100).toFixed(1)}% | ${inDistribution.latencyP50Ms} ms | ${inDistribution.latencyP99Ms} ms | $0.00 |`,
+    `| **Unseen Multilingual Holdout (\`${report.holdoutDatasetVersion}\`)** | **${unseenMultilingualHoldout.sampleSize}** | **${(unseenMultilingualHoldout.accuracy * 100).toFixed(1)}%** | **${(unseenMultilingualHoldout.macroF1 * 100).toFixed(1)}%** | ${unseenMultilingualHoldout.latencyP50Ms} ms | ${unseenMultilingualHoldout.latencyP99Ms} ms | $0.00 |`,
+    '',
+    '### Per-Category Breakdown on Unseen Multilingual Holdout (EN / PT-BR / ES)',
     '',
     '| Category | Precision | Recall | F1 | Support |',
     '|---|---:|---:|---:|---:|',
-    ...perCategory.map(
+    ...unseenMultilingualHoldout.perCategory.map(
       (c) =>
         `| \`${c.category}\` | ${(c.precision * 100).toFixed(1)}% | ${(c.recall * 100).toFixed(1)}% | ${(c.f1 * 100).toFixed(1)}% | ${c.support} |`
     ),
@@ -401,7 +443,6 @@ async function main(): Promise<void> {
     '',
   ].join('\n');
 
-  const baseDir = dirname(fileURLToPath(import.meta.url));
   const reportsDir = resolve(baseDir, 'reports');
   await mkdir(reportsDir, { recursive: true });
   await writeFile(resolve(reportsDir, 'benchmark-e-routing-intelligence.json'), JSON.stringify(report, null, 2), 'utf8');
