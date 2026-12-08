@@ -9,6 +9,7 @@ export default tseslint.config(
       '**/dist/**',
       '**/node_modules/**',
       '**/.nx/**',
+      '**/.angular/**',
       '**/coverage/**',
       '**/out-tsc/**',
     ],
@@ -66,6 +67,10 @@ export default tseslint.config(
               onlyDependOnLibsWithTags: ['scope:contracts', 'scope:core'],
             },
             {
+              sourceTag: 'scope:dashboard',
+              onlyDependOnLibsWithTags: ['scope:contracts', 'scope:sdk'],
+            },
+            {
               sourceTag: 'scope:app',
               onlyDependOnLibsWithTags: [
                 'scope:contracts',
@@ -78,6 +83,14 @@ export default tseslint.config(
           ],
         },
       ],
+    },
+  },
+  {
+    files: ['apps/dashboard/**/*.ts'],
+    languageOptions: {
+      globals: {
+        ...globals.browser,
+      },
     },
   }
 );

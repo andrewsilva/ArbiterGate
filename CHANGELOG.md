@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Phase 6 — Distribution & Developer Experience (`@arbitergate/dashboard`, `@arbitergate/sdk`, Full-Stack Docker):**
+  - Added `@arbitergate/dashboard` (`apps/dashboard`, `scope:dashboard`): Angular 22.3 zoneless signals Admin Console with Overview & live project-scoped Trace Inspector, Interactive Routing Simulator (presets + outage fault injection), Live Buffered/SSE Inference Playground, Models & Circuit Breakers grid, and three-tier Policies explorer.
+  - Added `@arbitergate/sdk` (`packages/sdk`, `scope:sdk`): zero-dependency TypeScript client for Node.js 22+ and browsers covering OpenAI-compatible buffered/SSE completions, routing simulation, and Control Plane APIs.
+  - Added explicit CORS header handling (`CORS_ALLOWED_ORIGINS`, exposing `x-arbiter-*` telemetry headers) in `@arbitergate/gateway`.
+  - Added multi-stage Dockerfiles (`apps/gateway/Dockerfile`, `apps/dashboard/Dockerfile` + Nginx `/api/*` SSE proxy) and `docker compose --profile app up --build` full-stack deployment.
 - **Phase 5 — Hybrid Intelligence & Benchmarks B/D/E:**
   - Added `DeterministicTaskClassifier` (`@arbitergate/core`) with zero-cost sub-millisecond task & complexity classification (`97.5%` Macro-F1, `0.011 ms` P50) wired into `RoutingEngine` for auto-classified `evaluation_driven` routing while preserving Threat Model T-02 prompt-injection isolation (`PolicyEngine` continues receiving strictly trusted context).
   - Added verifiable **Safe Model Escalation** (`executeWithSafeEscalation`, ADR-0005): buffered-only deterministic triggers (`invalid_json`, `schema_mismatch`, `invalid_tool_call`, `length_truncation`, `empty_response`) bounded by `maxHops`, remaining deadline, atomic budget reservation, and strictly policy-compliant fallback candidates (`0` cloud escalations under `sensitivity=restricted`).

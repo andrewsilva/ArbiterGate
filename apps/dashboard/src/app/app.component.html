@@ -1,0 +1,760 @@
+<div class="shell">
+  <!-- Sidebar -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-icon">
+        <svg viewBox="0 0 64 64" fill="none" width="28" height="28">
+          <path d="M32 6L55 19.5V44.5L32 58L9 44.5V19.5L32 6Z" stroke="#38bdf8" stroke-width="4" fill="#0c4a6e" fill-opacity="0.35"/>
+          <path d="M32 17L45 44H38L35 37.5H29L26 44H19L32 17ZM32 27L30 32H34L32 27Z" fill="#f1f5f9"/>
+          <circle cx="32" cy="6" r="4" fill="#34d399"/>
+        </svg>
+      </div>
+      <div>
+        <div class="brand-name">ArbiterGate</div>
+        <div class="brand-sub">LLM Routing Console</div>
+      </div>
+    </div>
+
+    <div class="status-card">
+      <div class="status-row">
+        <span
+          class="status-dot"
+          [class.dot-online]="state.connected()"
+          [class.dot-offline]="!state.connected()"
+        ></span>
+        <span class="status-text">
+          {{ state.connected() ? 'Connected' : 'Not Connected' }}
+        </span>
+        @if (state.health(); as h) {
+          <span class="pill pill-slate mono">v{{ h.version }}</span>
+        }
+      </div>
+      @if (state.overview(); as ov) {
+        <div class="status-meta mono">
+          project: {{ ov.projectId }} · {{ ov.environment }}
+        </div>
+      }
+      @if (state.lastUpdated()) {
+        <div class="status-meta">Synced {{ state.lastUpdated() }}</div>
+      }
+    </div>
+
+    <nav class="nav">
+      <button
+        type="button"
+        class="nav-item"
+        [class.active]="activeTab() === 'overview'"
+        (click)="selectTab('overview')"
+      >
+        <span class="nav-label">Overview & Traces</span>
+        @if (state.overview(); as ov) {
+          <span class="nav-badge mono">{{ ov.recentDecisions.length }}</span>
+        }
+      </button>
+
+      <button
+        type="button"
+        class="nav-item"
+        [class.active]="activeTab() === 'simulator'"
+        (click)="selectTab('simulator')"
+      >
+        <span class="nav-label">Routing Simulator</span>
+        <span class="pill pill-sky">Dry-Run</span>
+      </button>
+
+      <button
+        type="button"
+        class="nav-item"
+        [class.active]="activeTab() === 'playground'"
+        (click)="selectTab('playground')"
+      >
+        <span class="nav-label">Live Playground</span>
+        <span class="pill pill-emerald">SSE</span>
+      </button>
+
+      <button
+        type="button"
+        class="nav-item"
+        [class.active]="activeTab() === 'models'"
+        (click)="selectTab('models')"
+      >
+        <span class="nav-label">Models & Circuits</span>
+        @if (state.overview(); as ov) {
+          <span class="nav-badge mono">{{ ov.models.length }}</span>
+        }
+      </button>
+
+      <button
+        type="button"
+        class="nav-item"
+        [class.active]="activeTab() === 'policies'"
+        (click)="selectTab('policies')"
+      >
+        <span class="nav-label">Policies</span>
+        <span class="nav-badge mono">{{ state.policies().length }}</span>
+      </button>
+    </nav>
+
+    <div class="sidebar-footer">
+      <a class="footer-link" href="/api/docs" target="_blank" rel="noopener">
+        OpenAPI 3.1 Swagger ↗
+      </a>
+      <span class="footer-note">Angular 22 · Zoneless Signals</span>
+    </div>
+  </aside>
+
+  <!-- Main Workspace -->
+  <div class="main">
+    <!-- Top Connection Bar -->
+    <header class="topbar">
+      <form class="connect-form" (ngSubmit)="onConnect()">
+        <label class="field-inline">
+          <span class="field-tag">Gateway</span>
+          <input
+            type="text"
+            name="gatewayUrl"
+            [(ngModel)]="connectUrl"
+            placeholder="/api or http://localhost:4000"
+            class="mono url-input"
+          />
+        </label>
+
+        <label class="field-inline">
+          <span class="field-tag">API Key</span>
+          <input
+            [type]="showApiKey() ? 'text' : 'password'"
+            name="apiKey"
+            [(ngModel)]="connectKey"
+            placeholder="Secret after 'default:' in .env"
+            class="mono key-input"
+          />
+        </label>
+
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm"
+          (click)="showApiKey.set(!showApiKey())"
+        >
+          {{ showApiKey() ? 'Hide' : 'Show' }}
+        </button>
+
+        <button type="submit" class="btn btn-primary btn-sm" [disabled]="state.loading()">
+          {{ state.loading() ? 'Connecting…' : state.connected() ? 'Refresh' : 'Connect' }}
+        </button>
+
+        @if (state.connected()) {
+          <button type="button" class="btn btn-ghost btn-sm" (click)="onDisconnect()">
+            Disconnect
+          </button>
+        }
+      </form>
+    </header>
+
+    <!-- Error / Onboarding Banner -->
+    @if (state.error()) {
+      <div class="alert-banner">
+        <strong>Connection Notice:</strong> {{ state.error() }}
+      </div>
+    }
+
+    <main class="content">
+      @if (!state.connected()) {
+        <section class="empty-hero card">
+          <div class="hero-badge pill pill-sky">Phase 6 · ArbiterGate Admin Console</div>
+          <h1>Connect to your local ArbiterGate Gateway</h1>
+          <p class="hero-copy">
+            Start the gateway with <code class="mono">corepack pnpm dev</code>, then paste the
+            API key secret from line 12 of your <code class="mono">.env</code>
+            (the value after <code class="mono">default:</code> in
+            <code class="mono">ARBITERGATE_API_KEYS</code>) in the bar above.
+          </p>
+          <p class="hero-hint">
+            Your API key is kept strictly in browser <code class="mono">sessionStorage</code> and
+            proxied locally via <code class="mono">/api → http://127.0.0.1:4000</code>.
+          </p>
+        </section>
+      } @else {
+        <!-- TAB 1: OVERVIEW & TRACES -->
+        @if (activeTab() === 'overview' && state.overview(); as ov) {
+          <section class="kpi-grid">
+            <div class="kpi-card card">
+              <span class="kpi-label">Active Models</span>
+              <div class="kpi-value mono">{{ ov.models.length }}</div>
+              <div class="kpi-sub">
+                <span class="pill pill-emerald">{{ state.localModelsCount() }} local</span>
+                <span class="pill pill-sky">{{ state.cloudModelsCount() }} cloud</span>
+              </div>
+            </div>
+
+            <div class="kpi-card card">
+              <span class="kpi-label">Circuit Breakers</span>
+              <div class="kpi-value mono">
+                {{ state.openCircuitsCount() === 0 ? 'All Healthy' : state.openCircuitsCount() + ' OPEN' }}
+              </div>
+              <div class="kpi-sub">
+                <span
+                  class="pill"
+                  [class.pill-emerald]="state.openCircuitsCount() === 0"
+                  [class.pill-rose]="state.openCircuitsCount() > 0"
+                >
+                  {{ state.openCircuitsCount() }} open circuits
+                </span>
+              </div>
+            </div>
+
+            <div class="kpi-card card">
+              <span class="kpi-label">Project Budget ({{ ov.projectId }})</span>
+              @if (ov.budget; as b) {
+                <div class="kpi-value mono">\${{ b.remainingUsd.toFixed(4) }}</div>
+                <div class="budget-bar">
+                  <div class="budget-fill" [style.width.%]="budgetPercent()"></div>
+                </div>
+                <div class="kpi-sub mono">
+                  spent \${{ b.spentUsd.toFixed(4) }} / \${{ b.limitUsd.toFixed(2) }}
+                </div>
+              } @else {
+                <div class="kpi-value muted">Uncapped</div>
+                <div class="kpi-sub">Set <code class="mono">ARBITERGATE_PROJECT_BUDGETS_JSON</code></div>
+              }
+            </div>
+
+            <div class="kpi-card card">
+              <span class="kpi-label">Response Cache</span>
+              @if (ov.cache.enabled) {
+                <div class="kpi-value mono">{{ ((ov.cache.hitRate ?? 0) * 100).toFixed(1) }}%</div>
+                <div class="kpi-sub">
+                  <span class="pill pill-violet">{{ ov.cache.mode }}</span>
+                  <span class="mono">{{ ov.cache.hits ?? 0 }} hits · {{ ov.cache.entries ?? 0 }} entries</span>
+                </div>
+              } @else {
+                <div class="kpi-value muted">Disabled</div>
+                <div class="kpi-sub">Opt-in via <code class="mono">RESPONSE_CACHE_ENABLED=true</code></div>
+              }
+            </div>
+
+            <div class="kpi-card card">
+              <span class="kpi-label">EvalLoom Profile</span>
+              <div class="kpi-value mono sm-val">
+                {{ ov.evaluationProfileVersion || 'None loaded' }}
+              </div>
+              <div class="kpi-sub">
+                <span class="pill pill-slate">{{ ov.policiesCount }} active policies</span>
+              </div>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Recent Routing Decisions ({{ ov.recentDecisions.length }})</h2>
+                <p class="card-subtitle">
+                  Project-scoped live decision audit feed. Click any row to inspect its deterministic RoutingDecisionTrace.
+                </p>
+              </div>
+              <div class="actions-row">
+                <button type="button" class="btn btn-sm" (click)="selectTab('simulator')">
+                  Open Simulator
+                </button>
+                <button type="button" class="btn btn-primary btn-sm" (click)="selectTab('playground')">
+                  Send Test Request
+                </button>
+              </div>
+            </div>
+
+            @if (ov.recentDecisions.length === 0) {
+              <div class="empty-table">
+                No inference requests recorded yet in this gateway session. Use the
+                <strong>Live Playground</strong> tab or any OpenAI SDK client to generate live traces!
+              </div>
+            } @else {
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Time</th>
+                      <th>Status</th>
+                      <th>Model</th>
+                      <th>Strategy / Task</th>
+                      <th>Sensitivity</th>
+                      <th>Overhead / Upstream</th>
+                      <th>Signals</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (d of ov.recentDecisions; track d.requestId) {
+                      <tr
+                        class="clickable-row"
+                        [class.selected-row]="selectedDecision()?.requestId === d.requestId"
+                        (click)="selectedDecision.set(d)"
+                      >
+                        <td class="mono muted-cell">{{ d.timestamp | date: 'HH:mm:ss' }}</td>
+                        <td>
+                          <span
+                            class="pill"
+                            [class.pill-emerald]="d.status === 'ok'"
+                            [class.pill-rose]="d.status === 'error'"
+                          >
+                            {{ d.status.toUpperCase() }}
+                          </span>
+                        </td>
+                        <td class="mono">{{ d.executedModelId || d.errorCode || '—' }}</td>
+                        <td>
+                          <span class="pill pill-violet">{{ d.strategy }}</span>
+                          @if (d.taskCategory) {
+                            <span class="pill pill-sky">{{ d.taskCategory }}</span>
+                          }
+                        </td>
+                        <td>
+                          <span
+                            class="pill"
+                            [class.pill-rose]="d.sensitivity === 'restricted'"
+                            [class.pill-slate]="d.sensitivity !== 'restricted'"
+                          >
+                            {{ d.sensitivity || 'default' }}
+                          </span>
+                        </td>
+                        <td class="mono">
+                          {{ d.gatewayOverheadMs ?? 0 }}ms / {{ d.upstreamLatencyMs ?? d.totalLatencyMs }}ms
+                        </td>
+                        <td>
+                          @if (d.cacheStatus === 'hit') {
+                            <span class="pill pill-emerald">CACHE HIT</span>
+                          }
+                          @if (d.escalated) {
+                            <span class="pill pill-amber">ESCALATED ({{ d.escalationTrigger }})</span>
+                          }
+                          @if (d.fallbackUsed) {
+                            <span class="pill pill-amber">FALLBACK</span>
+                          }
+                        </td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            }
+          </section>
+
+          @if (selectedDecision(); as sel) {
+            <section class="card inspector-card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title mono">Decision Trace · {{ sel.trace.decisionId }}</h3>
+                  <p class="card-subtitle mono">requestId: {{ sel.requestId }}</p>
+                </div>
+                <button type="button" class="btn btn-ghost btn-sm" (click)="selectedDecision.set(null)">
+                  Close ✕
+                </button>
+              </div>
+              <ag-trace-inspector [trace]="sel.trace"></ag-trace-inspector>
+            </section>
+          }
+        }
+
+        <!-- TAB 2: INTERACTIVE ROUTING SIMULATOR -->
+        @if (activeTab() === 'simulator') {
+          <div class="split-layout">
+            <section class="card form-panel">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Interactive Routing Simulator</h2>
+                  <p class="card-subtitle">
+                    Calls <code class="mono">POST /v1/routing/simulate</code> — zero tokens spent, 100% deterministic parity with live router.
+                  </p>
+                </div>
+              </div>
+
+              <div class="presets-bar">
+                <span class="preset-label">Quick Presets:</span>
+                <button type="button" class="btn btn-sm" (click)="applySimPreset('restricted')">
+                  Restricted Local-Only
+                </button>
+                <button type="button" class="btn btn-sm" (click)="applySimPreset('outage_t01')">
+                  Restricted + Ollama Outage (T-01)
+                </button>
+                <button type="button" class="btn btn-sm" (click)="applySimPreset('coding')">
+                  Coding Refactor
+                </button>
+                <button type="button" class="btn btn-sm" (click)="applySimPreset('extraction')">
+                  JSON Schema Extraction
+                </button>
+                <button type="button" class="btn btn-sm" (click)="applySimPreset('eval')">
+                  Eval-Driven Triage
+                </button>
+              </div>
+
+              <form class="form-grid" (ngSubmit)="runSimulation()">
+                <label class="field">
+                  <span>Strategy</span>
+                  <select name="simStrategy" [(ngModel)]="simStrategy">
+                    @for (s of strategies; track s) {
+                      <option [value]="s">{{ s }}</option>
+                    }
+                  </select>
+                </label>
+
+                <label class="field">
+                  <span>Data Sensitivity</span>
+                  <select name="simSensitivity" [(ngModel)]="simSensitivity">
+                    @for (s of sensitivities; track s) {
+                      <option [value]="s">{{ s }}</option>
+                    }
+                  </select>
+                </label>
+
+                <label class="field">
+                  <span>Task Category (Optional)</span>
+                  <select name="simTask" [(ngModel)]="simTaskCategory">
+                    @for (t of taskCategories; track t) {
+                      <option [value]="t">{{ t || 'Auto-classify from prompt' }}</option>
+                    }
+                  </select>
+                </label>
+
+                <label class="field">
+                  <span>Requested Model</span>
+                  <select name="simModel" [(ngModel)]="simModel">
+                    <option value="auto">auto (policy-routed)</option>
+                    @for (m of state.overview()?.models ?? []; track m.id) {
+                      <option [value]="m.id">{{ m.id }}</option>
+                    }
+                  </select>
+                </label>
+
+                <div class="field full-width">
+                  <span>Required Capabilities</span>
+                  <div class="checks-row">
+                    <label class="check-chip">
+                      <input type="checkbox" name="simStream" [(ngModel)]="simRequireStreaming" />
+                      Streaming SSE
+                    </label>
+                    <label class="check-chip">
+                      <input type="checkbox" name="simTools" [(ngModel)]="simRequireTools" />
+                      Tool Calling
+                    </label>
+                    <label class="check-chip">
+                      <input type="checkbox" name="simJson" [(ngModel)]="simRequireJsonSchema" />
+                      Structured JSON Schema
+                    </label>
+                  </div>
+                </div>
+
+                <div class="field full-width">
+                  <span>Inject Simulated Model Outages (Circuit OPEN)</span>
+                  <div class="checks-row">
+                    @for (m of state.overview()?.models ?? []; track m.id) {
+                      <button
+                        type="button"
+                        class="fault-chip mono"
+                        [class.fault-active]="isMarkedUnavailable(m.id)"
+                        (click)="toggleUnavailableModel(m.id)"
+                      >
+                        {{ isMarkedUnavailable(m.id) ? '✕ DOWN: ' : '' }}{{ m.id }}
+                      </button>
+                    }
+                  </div>
+                </div>
+
+                <label class="field full-width">
+                  <span>Prompt (tested by DeterministicTaskClassifier — isolated from hard constraints)</span>
+                  <textarea name="simPrompt" rows="4" [(ngModel)]="simPrompt"></textarea>
+                </label>
+
+                <div class="full-width">
+                  <button type="submit" class="btn btn-primary" [disabled]="simRunning()">
+                    {{ simRunning() ? 'Simulating…' : 'Simulate Routing Decision' }}
+                  </button>
+                </div>
+              </form>
+            </section>
+
+            <section class="card result-panel">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Simulation Output</h2>
+                  <p class="card-subtitle">Deterministic RoutingDecisionTrace from gateway</p>
+                </div>
+              </div>
+
+              @if (simError()) {
+                <div class="alert-banner">{{ simError() }}</div>
+              } @else if (simResult(); as res) {
+                <ag-trace-inspector
+                  [trace]="res.trace"
+                  [httpStatus]="res.httpStatus"
+                  [errorMessage]="res.errorMessage"
+                ></ag-trace-inspector>
+              } @else {
+                <div class="empty-table">
+                  Choose a preset or click <strong>Simulate Routing Decision</strong> to inspect candidate scoring, policy eliminations, and fail-closed safety guarantees.
+                </div>
+              }
+            </section>
+          </div>
+        }
+
+        <!-- TAB 3: LIVE INFERENCE PLAYGROUND -->
+        @if (activeTab() === 'playground') {
+          <div class="split-layout">
+            <section class="card form-panel">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Live Inference Playground</h2>
+                  <p class="card-subtitle">
+                    Executes real <code class="mono">POST /v1/chat/completions</code> against your configured Ollama / DeepSeek / Anthropic / OpenAI providers.
+                  </p>
+                </div>
+              </div>
+
+              <form class="form-grid" (ngSubmit)="runPlayground()">
+                <label class="field">
+                  <span>Strategy</span>
+                  <select name="playStrategy" [(ngModel)]="playStrategy">
+                    @for (s of strategies; track s) {
+                      <option [value]="s">{{ s }}</option>
+                    }
+                  </select>
+                </label>
+
+                <label class="field">
+                  <span>Data Sensitivity</span>
+                  <select name="playSensitivity" [(ngModel)]="playSensitivity">
+                    @for (s of sensitivities; track s) {
+                      <option [value]="s">{{ s }}</option>
+                    }
+                  </select>
+                </label>
+
+                <label class="field">
+                  <span>Model</span>
+                  <select name="playModel" [(ngModel)]="playModel">
+                    <option value="auto">auto (policy-routed)</option>
+                    @for (m of state.overview()?.models ?? []; track m.id) {
+                      <option [value]="m.id">{{ m.id }}</option>
+                    }
+                  </select>
+                </label>
+
+                <label class="field">
+                  <span>Max Tokens</span>
+                  <input type="number" name="playMaxTokens" [(ngModel)]="playMaxTokens" min="16" max="4096" />
+                </label>
+
+                <div class="field full-width">
+                  <div class="checks-row">
+                    <label class="check-chip">
+                      <input type="checkbox" name="playStream" [(ngModel)]="playStream" />
+                      Stream SSE Tokens
+                    </label>
+                    <label class="check-chip">
+                      <input type="checkbox" name="playExplain" [(ngModel)]="playExplain" />
+                      x-arbiter-explain: true
+                    </label>
+                    <label class="check-chip">
+                      <input type="checkbox" name="playCacheBypass" [(ngModel)]="playCacheBypass" />
+                      Bypass Response Cache
+                    </label>
+                  </div>
+                </div>
+
+                <label class="field full-width">
+                  <span>User Prompt</span>
+                  <textarea name="playPrompt" rows="5" [(ngModel)]="playPrompt"></textarea>
+                </label>
+
+                <div class="full-width actions-row">
+                  <button type="submit" class="btn btn-primary" [disabled]="playRunning()">
+                    {{ playRunning() ? 'Executing…' : 'Send Completion' }}
+                  </button>
+                  @if (playRunning()) {
+                    <button type="button" class="btn" (click)="stopPlayground()">Abort</button>
+                  }
+                </div>
+              </form>
+            </section>
+
+            <section class="card result-panel">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Live Response & Telemetry</h2>
+                  <p class="card-subtitle">Real-time output + x-arbiter-* latency & escalation headers</p>
+                </div>
+              </div>
+
+              @if (playMeta(); as m) {
+                <div class="telemetry-strip">
+                  @if (m.model) {
+                    <span class="pill pill-sky mono">{{ m.model }}</span>
+                  }
+                  @if (m.overheadMs !== undefined) {
+                    <span class="pill pill-emerald mono">overhead: {{ m.overheadMs }}ms</span>
+                  }
+                  @if (m.upstreamMs !== undefined) {
+                    <span class="pill pill-slate mono">upstream: {{ m.upstreamMs }}ms</span>
+                  }
+                  @if (m.ttftMs !== undefined) {
+                    <span class="pill pill-violet mono">TTFT: {{ m.ttftMs }}ms</span>
+                  }
+                  @if (m.cacheStatus) {
+                    <span
+                      class="pill"
+                      [class.pill-emerald]="m.cacheStatus === 'HIT'"
+                      [class.pill-slate]="m.cacheStatus !== 'HIT'"
+                    >
+                      cache: {{ m.cacheStatus }}
+                    </span>
+                  }
+                  @if (m.escalated) {
+                    <span class="pill pill-amber">escalated ({{ m.escalationTrigger }})</span>
+                  }
+                </div>
+              }
+
+              @if (playError()) {
+                <div class="alert-banner">{{ playError() }}</div>
+              }
+
+              @if (playOutput()) {
+                <div class="completion-output">{{ playOutput() }}</div>
+              } @else if (!playError()) {
+                <div class="empty-table">
+                  Send a prompt to watch live inference output and separated gateway vs upstream timing.
+                </div>
+              }
+
+              @if (playTrace(); as tr) {
+                <div class="playground-trace">
+                  <ag-trace-inspector [trace]="tr"></ag-trace-inspector>
+                </div>
+              }
+            </section>
+          </div>
+        }
+
+        <!-- TAB 4: MODELS & CIRCUITS -->
+        @if (activeTab() === 'models' && state.overview(); as ov) {
+          <section class="models-grid">
+            @for (m of ov.models; track m.id) {
+              <div class="card model-card">
+                <div class="model-head">
+                  <div>
+                    <div class="model-id mono">{{ m.id }}</div>
+                    <div class="model-sub">{{ m.displayName }} · provider: {{ m.provider }}</div>
+                  </div>
+                  <span
+                    class="pill"
+                    [class.pill-emerald]="m.circuitState === 'CLOSED'"
+                    [class.pill-amber]="m.circuitState === 'HALF_OPEN'"
+                    [class.pill-rose]="m.circuitState === 'OPEN'"
+                  >
+                    {{ m.circuitState }}
+                  </span>
+                </div>
+
+                <div class="model-pills">
+                  <span
+                    class="pill"
+                    [class.pill-emerald]="m.capabilities.execution === 'local'"
+                    [class.pill-sky]="m.capabilities.execution === 'cloud'"
+                  >
+                    {{ m.capabilities.execution.toUpperCase() }}
+                  </span>
+                  <span class="pill pill-slate mono">priority: {{ m.priority }}</span>
+                  <span class="pill pill-slate mono">ctx: {{ (m.capabilities.contextWindow / 1000).toFixed(0) }}k</span>
+                </div>
+
+                <div class="cap-list">
+                  @if (m.capabilities.streaming) { <span class="cap-tag">streaming</span> }
+                  @if (m.capabilities.toolCalling) { <span class="cap-tag">tools</span> }
+                  @if (m.capabilities.structuredOutput) { <span class="cap-tag">json_schema</span> }
+                  @if (m.capabilities.vision) { <span class="cap-tag">vision</span> }
+                  @if (m.capabilities.reasoning) { <span class="cap-tag">reasoning</span> }
+                </div>
+
+                <div class="pricing-row mono">
+                  <span>In: \${{ m.pricing.inputPer1MUsd }}/1M</span>
+                  <span>Out: \${{ m.pricing.outputPer1MUsd }}/1M</span>
+                  <span class="muted-cell">v{{ m.pricing.version }}</span>
+                </div>
+              </div>
+            }
+          </section>
+        }
+
+        <!-- TAB 5: POLICIES -->
+        @if (activeTab() === 'policies') {
+          <div class="policies-stack">
+            <section class="card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Tier 1 · Hard Constraints ({{ hardPolicies().length }})</h2>
+                  <p class="card-subtitle">
+                    Intersected, fail-closed security & compliance boundaries. Evaluated strictly from trusted context (never prompts).
+                  </p>
+                </div>
+                <span class="pill pill-rose">HARD CONSTRAINT</span>
+              </div>
+              @for (p of hardPolicies(); track p.id) {
+                <div class="policy-card">
+                  <div class="policy-card-head">
+                    <span class="mono policy-card-id">{{ p.id }}</span>
+                    <span class="pill pill-slate mono">priority: {{ p.priority }}</span>
+                  </div>
+                  @if (p.description) {
+                    <p class="policy-desc">{{ p.description }}</p>
+                  }
+                  <pre class="json-view">{{ p | json }}</pre>
+                </div>
+              }
+            </section>
+
+            <section class="card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Tier 2 · Soft Preferences ({{ softPolicies().length }})</h2>
+                  <p class="card-subtitle">Priority-ordered strategy overrides and quality floors applied to surviving candidates.</p>
+                </div>
+                <span class="pill pill-sky">SOFT PREFERENCE</span>
+              </div>
+              @if (softPolicies().length === 0) {
+                <p class="empty-table">No custom soft preference policies loaded (using request strategy / default strategy).</p>
+              } @else {
+                @for (p of softPolicies(); track p.id) {
+                  <div class="policy-card">
+                    <div class="policy-card-head">
+                      <span class="mono policy-card-id">{{ p.id }}</span>
+                      <span class="pill pill-slate mono">priority: {{ p.priority }}</span>
+                    </div>
+                    <pre class="json-view">{{ p | json }}</pre>
+                  </div>
+                }
+              }
+            </section>
+
+            <section class="card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Tier 3 · Default Strategy ({{ defaultPolicies().length }})</h2>
+                  <p class="card-subtitle">Fallback baseline strategy when neither request headers nor soft preferences select one.</p>
+                </div>
+                <span class="pill pill-slate">DEFAULT</span>
+              </div>
+              @if (defaultPolicies().length === 0) {
+                <p class="empty-table">Default engine fallback: <code class="mono">explicit</code> for named models, <code class="mono">priority</code> for <code class="mono">auto</code>.</p>
+              } @else {
+                @for (p of defaultPolicies(); track p.id) {
+                  <div class="policy-card">
+                    <div class="policy-card-head">
+                      <span class="mono policy-card-id">{{ p.id }}</span>
+                    </div>
+                    <pre class="json-view">{{ p | json }}</pre>
+                  </div>
+                }
+              }
+            </section>
+          </div>
+        }
+      }
+    </main>
+  </div>
+</div>

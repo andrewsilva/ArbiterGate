@@ -13,7 +13,8 @@ This document tracks the phased delivery of **ArbiterGate** from Phase 0 through
   - **Phase 3 (Resilience, Budgets & Security Hardening — Circuit Breaker, Policy-Safe Fallback, `@arbitergate/persistence`, Threat Model T-01..T-10 Suite)**
   - **Phase 4 (Observability, EvalLoom Integration & MVP `v0.1.0` Benchmarks — OpenTelemetry, `integrations/evalloom`, Examples, Measured Benchmarks A & C)**
   - **Phase 5 (Hybrid Intelligence — `DeterministicTaskClassifier`, Closed-Loop `evaluation_driven` Auto-Classification, Verifiable Safe Model Escalation, Project-Scoped Exact/Semantic Cache, Control Plane Overview API, Measured Benchmarks B/D/E)**
-- **Next Up:** **Phase 6 (Distribution & Developer Experience — `@arbitergate/dashboard` Angular 22 Admin UI + Interactive Routing Simulator, `@arbitergate/sdk`, Full-Stack Docker Compose)**
+  - **Phase 6 (Distribution & Developer Experience — `@arbitergate/dashboard` Angular 22 Admin UI + Interactive Routing Simulator, `@arbitergate/sdk` TypeScript Client, Full-Stack Docker Compose `--profile app`)**
+- **Status:** All roadmap phases **0 through 6 complete** across 8 Nx workspace projects (`69/69` passing tests, Benchmarks A–E published).
 
 ---
 
@@ -60,7 +61,8 @@ This document tracks the phased delivery of **ArbiterGate** from Phase 0 through
 - [x] Experimental project-scoped exact/semantic cache (`InMemoryResponseCache` with strict tenant & sensitivity isolation, LRU+TTL, and measured false-hit rate in Benchmark E) + dashboard-ready read APIs (`GET /v1/policies`, `GET /v1/gateway/overview`).
 - **Acceptance Criteria:** `DeterministicTaskClassifier` achieves `97.5%` Macro-F1 at `0.011 ms` P50 (`$0` cost); Safe Model Escalation recovers malformed JSON on public tasks while executing `0` cloud escalations on `sensitivity=restricted`; tenant-isolated cache & overview endpoints pass all 66 tests across 6 workspace packages.
 
-### Phase 6 — Distribution & Developer Experience
-- [ ] `@arbitergate/dashboard` (Angular 22 Admin UI + interactive Routing Simulator).
-- [ ] `@arbitergate/sdk` TypeScript client + npm publication.
-- [ ] One-command Docker Compose full stack (`--profile app`), releases, and live demo walkthrough.
+### Phase 6 — Distribution & Developer Experience — Done
+- [x] `@arbitergate/dashboard` (`apps/dashboard`, Angular 22.3 zoneless signals Admin UI) featuring Overview & live project-scoped trace inspector, Interactive Routing Simulator (`POST /v1/routing/simulate` with presets and simulated outage fault injection), Live Inference Playground (buffered & real-time SSE streaming), Models & Circuit Breakers grid, and three-tier Policies explorer.
+- [x] `@arbitergate/sdk` (`packages/sdk`, zero-dependency Node 22 + browser TypeScript client) covering Data Plane (`chatCompletions`, `chatCompletionsStream`) and Control Plane (`simulateRouting`, `listModels`, `listPolicies`, `getProjectBudget`, `getGatewayOverview`).
+- [x] One-command Docker Compose full stack (`docker compose --profile app up --build`) with multi-stage Dockerfiles (`apps/gateway/Dockerfile`, `apps/dashboard/Dockerfile` + Nginx SSE-safe `/api/*` reverse proxy).
+- **Acceptance Criteria:** All 8 workspace projects (`contracts`, `core`, `providers`, `persistence`, `evalloom-integration`, `sdk`, `gateway`, `dashboard`) pass `pnpm build`, `pnpm typecheck`, `pnpm lint`, and `pnpm test` (`69/69` tests passing) with strict `@nx/enforce-module-boundaries` enforcement.

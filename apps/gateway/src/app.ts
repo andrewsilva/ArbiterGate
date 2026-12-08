@@ -69,6 +69,7 @@ export interface BuildGatewayAppOptions {
   otlpEndpoint?: string;
   otelSpanExporter?: SpanExporter;
   environment?: string;
+  corsAllowedOrigins?: string[];
   bodyLimitBytes?: number;
   upstreamTimeoutMs?: number;
   logLevel?: 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'silent';
@@ -175,6 +176,35 @@ export async function buildGatewayApp(options: BuildGatewayAppOptions): Promise<
       deepLinking: true,
     },
   });
+
+  // Optional explicit CORS support for Dashboard UI (exposes x-arbiter-* headers cleanly)
+  const allowedCorsOrigins = new Set(
+    options.corsAllowedOrigins ??
+      (environment === 'development'
+        ? ['http://localhost:4200', 'http://127.0.0.1:4200']
+        : [])
+  );
+  if (allowedCorsOrigins.size > 0) {
+    app.addHook('onRequest', async (request, reply) => {
+      const origin = request.headers.origin;
+      if (origin && (allowedCorsOrigins.has('*') || allowedCorsOrigins.has(origin))) {
+        reply.header('access-control-allow-origin', origin);
+        reply.header('vary', 'Origin');
+        reply.header('access-control-allow-methods', 'GET, POST, OPTIONS');
+        reply.header(
+          'access-control-allow-headers',
+          'authorization, content-type, x-api-key, x-request-id, x-arbiter-task, x-arbiter-sensitivity, x-arbiter-strategy, x-arbiter-explain, x-arbiter-cache'
+        );
+        reply.header(
+          'access-control-expose-headers',
+          'x-request-id, x-arbiter-decision-id, x-arbiter-strategy, x-arbiter-provider, x-arbiter-model, x-arbiter-attempts, x-arbiter-fallback-used, x-arbiter-escalated, x-arbiter-escalation-trigger, x-arbiter-overhead-ms, x-arbiter-upstream-ms, x-arbiter-ttft-ms, x-arbiter-cache, x-arbiter-cache-match, x-arbiter-decision-trace, x-ratelimit-remaining'
+        );
+        if (request.method === 'OPTIONS') {
+          return reply.status(204).send();
+        }
+      }
+    });
+  }
 
   // Protect all /v1/* inference, routing simulation, budget, and model endpoints with timing-safe SHA-256 auth
   app.addHook('onRequest', async (request, reply) => {

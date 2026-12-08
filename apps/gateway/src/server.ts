@@ -156,6 +156,13 @@ async function main(): Promise<void> {
     },
     otlpEndpoint: config.OTEL_EXPORTER_OTLP_ENDPOINT,
     environment: config.NODE_ENV,
+    ...(config.CORS_ALLOWED_ORIGINS
+      ? {
+          corsAllowedOrigins: config.CORS_ALLOWED_ORIGINS.split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+        }
+      : {}),
     bodyLimitBytes: config.BODY_LIMIT_BYTES,
     upstreamTimeoutMs: config.UPSTREAM_TIMEOUT_MS,
     logLevel: config.LOG_LEVEL,

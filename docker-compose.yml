@@ -36,6 +36,41 @@ services:
       timeout: 5s
       retries: 10
 
+  gateway:
+    profiles: ['app']
+    build:
+      context: .
+      dockerfile: apps/gateway/Dockerfile
+    container_name: arbitergate-gateway
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      HOST: 0.0.0.0
+      PORT: 4000
+      DATABASE_URL: postgres://${POSTGRES_USER:-arbitergate}:${POSTGRES_PASSWORD:-arbitergate_dev_password}@postgres:5432/${POSTGRES_DB:-arbitergate}
+      VALKEY_URL: redis://valkey:6379
+      CORS_ALLOWED_ORIGINS: http://localhost:4200,http://127.0.0.1:4200
+    ports:
+      - '${PORT:-4000}:4000'
+
+  dashboard:
+    profiles: ['app']
+    build:
+      context: .
+      dockerfile: apps/dashboard/Dockerfile
+    container_name: arbitergate-dashboard
+    restart: unless-stopped
+    depends_on:
+      - gateway
+    ports:
+      - '${DASHBOARD_PORT:-4200}:80'
+
 volumes:
   arbitergate_postgres_data:
   arbitergate_valkey_data:

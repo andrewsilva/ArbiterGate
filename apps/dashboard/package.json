@@ -1,0 +1,24 @@
+{
+  "name": "@arbitergate/dashboard",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Angular 22 Admin UI & Interactive Routing Simulator for ArbiterGate.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "dependencies": {
+    "@angular/common": "^22.3.2",
+    "@angular/compiler": "^22.3.2",
+    "@angular/core": "^22.3.2",
+    "@angular/forms": "^22.3.2",
+    "@angular/platform-browser": "^22.3.2",
+    "@angular/router": "^22.3.2",
+    "@arbitergate/contracts": "workspace:*",
+    "@arbitergate/sdk": "workspace:*",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@angular/build": "^22.3.0",
+    "@angular/cli": "^22.3.0",
+    "@angular/compiler-cli": "^22.3.2"
+  }
+}

@@ -16,6 +16,8 @@
     "lint": "nx run-many -t lint",
     "test": "nx run-many -t test",
     "dev": "nx run gateway:dev",
+    "dev:gateway": "nx run gateway:dev",
+    "dev:dashboard": "nx run dashboard:dev",
     "bench:a": "tsx benchmarks/benchmark-a-overhead.ts",
     "bench:b": "tsx benchmarks/benchmark-b-cost-quality.ts",
     "bench:c": "tsx benchmarks/benchmark-c-resilience.ts",
