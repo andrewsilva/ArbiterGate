@@ -11,6 +11,7 @@ COPY packages/persistence/package.json packages/persistence/
 COPY packages/sdk/package.json packages/sdk/
 COPY integrations/evalloom/package.json integrations/evalloom/
 COPY apps/gateway/package.json apps/gateway/
+COPY apps/dashboard/package.json apps/dashboard/
 
 RUN pnpm install --frozen-lockfile --filter @arbitergate/gateway...
 
