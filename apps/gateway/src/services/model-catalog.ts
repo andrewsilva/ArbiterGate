@@ -1,4 +1,5 @@
 import type { ModelCard, ModelDescriptor, ProviderType } from '@arbitergate/contracts';
+import { ModelRegistry } from '@arbitergate/core';
 import type { ProviderAdapter, ProviderHealthStatus } from '@arbitergate/providers';
 
 export interface RegisteredModel {
@@ -7,69 +8,65 @@ export interface RegisteredModel {
 }
 
 export class ModelCatalog {
-  private readonly byId = new Map<string, RegisteredModel>();
-  private readonly adapters = new Map<ProviderType, ProviderAdapter>();
+  private readonly registry = new ModelRegistry();
+  private readonly adapterByModelId = new Map<string, ProviderAdapter>();
+  private readonly adaptersByProvider = new Map<ProviderType, ProviderAdapter>();
   private readonly createdEpochSeconds = Math.floor(Date.now() / 1000);
 
   register(descriptor: ModelDescriptor, adapter: ProviderAdapter): void {
-    this.byId.set(descriptor.id, { descriptor, adapter });
-    this.adapters.set(adapter.provider, adapter);
+    const validated = this.registry.register(descriptor);
+    this.adapterByModelId.set(validated.id, adapter);
+    this.adaptersByProvider.set(adapter.provider, adapter);
+  }
+
+  getRegistry(): ModelRegistry {
+    return this.registry;
+  }
+
+  getAdapterForModel(modelId: string): ProviderAdapter | undefined {
+    return this.adapterByModelId.get(modelId);
   }
 
   resolve(requestedModel: string): RegisteredModel | undefined {
-    const exact = this.byId.get(requestedModel);
-    if (exact && exact.descriptor.enabled) {
-      return exact;
+    const descriptor = this.registry.resolve(requestedModel);
+    if (!descriptor || !descriptor.enabled) {
+      return undefined;
     }
-
-    // Fallback alias lookup by providerModelId when unambiguous
-    const matches: RegisteredModel[] = [];
-    for (const entry of this.byId.values()) {
-      if (entry.descriptor.enabled && entry.descriptor.providerModelId === requestedModel) {
-        matches.push(entry);
-      }
+    const adapter = this.adapterByModelId.get(descriptor.id);
+    if (!adapter) {
+      return undefined;
     }
-    if (matches.length === 1) {
-      return matches[0];
-    }
-    return undefined;
+    return { descriptor, adapter };
   }
 
   listModelCards(): ModelCard[] {
-    const cards: ModelCard[] = [];
-    for (const { descriptor } of this.byId.values()) {
-      if (!descriptor.enabled) {
-        continue;
-      }
-      cards.push({
-        id: descriptor.id,
-        object: 'model',
-        created: this.createdEpochSeconds,
-        owned_by: descriptor.provider,
-        x_arbiter: {
-          provider: descriptor.provider,
-          providerModelId: descriptor.providerModelId,
-          execution: descriptor.capabilities.execution,
-          streaming: descriptor.capabilities.streaming,
-          toolCalling: descriptor.capabilities.toolCalling,
-          structuredOutput: descriptor.capabilities.structuredOutput,
-          contextWindow: descriptor.capabilities.contextWindow,
-        },
-      });
-    }
-    return cards;
+    return this.registry.listEnabled().map((descriptor) => ({
+      id: descriptor.id,
+      object: 'model' as const,
+      created: this.createdEpochSeconds,
+      owned_by: descriptor.provider,
+      x_arbiter: {
+        provider: descriptor.provider,
+        providerModelId: descriptor.providerModelId,
+        execution: descriptor.capabilities.execution,
+        streaming: descriptor.capabilities.streaming,
+        toolCalling: descriptor.capabilities.toolCalling,
+        structuredOutput: descriptor.capabilities.structuredOutput,
+        contextWindow: descriptor.capabilities.contextWindow,
+      },
+    }));
   }
 
   listProviders(): ProviderType[] {
-    return Array.from(this.adapters.keys());
+    return Array.from(this.adaptersByProvider.keys());
   }
 
   size(): number {
-    return this.byId.size;
+    return this.registry.size();
   }
 
   async checkProvidersHealth(signal?: AbortSignal): Promise<ProviderHealthStatus[]> {
-    const checks = Array.from(this.adapters.values()).map(async (adapter) => {
+    const checks = Array.from(this.adaptersByProvider.values()).map(async (adapter) => {
       if (adapter.healthCheck) {
         return adapter.healthCheck(signal);
       }

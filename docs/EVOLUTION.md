@@ -9,7 +9,8 @@ This document tracks the phased delivery of **ArbiterGate** from Phase 0 through
 - **Completed:**
   - **Phase 0 (Discovery, Governance, Architecture, Threat Model, ADRs 0001–0006 & Benchmark Plan)**
   - **Phase 1 (Monorepo Bootstrap & Gateway Foundation — OpenAI-Compatible API, Cloud + Ollama Providers, SSE Streaming)**
-- **Next Up:** **Phase 2 (Intelligent Routing & Policy Engine — `@arbitergate/core`, 9-stage Deterministic Router, `POST /v1/routing/simulate`)**
+  - **Phase 2 (Intelligent Routing & Policy Engine — `@arbitergate/core`, 9-Stage Deterministic Router, `POST /v1/routing/simulate`)**
+- **Next Up:** **Phase 3 (Resilience, Budgets & Security Hardening — Circuit Breaker, Policy-Safe Fallback, PostgreSQL 18 + Drizzle + Valkey 8, Threat Model T-01..T-10 Suite)**
 
 ---
 
@@ -28,12 +29,12 @@ This document tracks the phased delivery of **ArbiterGate** from Phase 0 through
 - [x] `@arbitergate/gateway`: Fastify 5 API with `GET /health`, `GET /ready`, `GET /v1/models`, `POST /v1/chat/completions` (buffered + SSE), OpenAPI 3.1 (`/docs`), and API key auth.
 - **Acceptance Criteria:** Real OpenAI JS SDK client executes buffered and streaming completions through ArbiterGate against cloud providers (OpenAI-compatible/DeepSeek, Anthropic) and local Ollama; all 24 contract, SSRF, adapter, and streaming tests pass (`pnpm build && pnpm typecheck && pnpm lint && pnpm test`).
 
-### Phase 2 — Intelligent Routing & Policy Engine (`@arbitergate/core`)
-- [ ] Model Registry with explicit capabilities, privacy/locality tier, and versioned pricing.
-- [ ] Declarative Policy Engine (`hard_constraint` > `soft_preference` > `default_strategy`) with load-time conflict validation and prompt-injection isolation.
-- [ ] 9-stage Deterministic Routing Engine supporting `explicit`, `priority`, `lowest-cost`, `lowest-latency`, `capability-based`, and `local-first` strategies.
-- [ ] Explainable `RoutingDecisionTrace` returned on demand (`x-arbiter-explain: true`) and via `POST /v1/routing/simulate` dry-run endpoint.
-- **Acceptance Criteria:** Restricted-data requests fail closed with `0` cloud calls when local models are unavailable; simulator and live router produce identical deterministic decision traces.
+### Phase 2 — Intelligent Routing & Policy Engine (`@arbitergate/core`) — Done
+- [x] Model Registry with explicit capabilities, privacy/locality tier, and versioned pricing.
+- [x] Declarative Policy Engine (`hard_constraint` > `soft_preference` > `default_strategy`) with load-time conflict validation and prompt-injection isolation.
+- [x] 9-stage Deterministic Routing Engine supporting `explicit`, `priority`, `lowest-cost`, `lowest-latency`, `capability-based`, `local-first`, and `evaluation_driven` strategies.
+- [x] Explainable `RoutingDecisionTrace` returned on demand (`x-arbiter-explain: true`) and via `POST /v1/routing/simulate` dry-run endpoint.
+- **Acceptance Criteria:** Restricted-data requests fail closed (`503`/`422`) with `0` cloud calls when local models are unavailable; simulator (`POST /v1/routing/simulate`) and live router (`POST /v1/chat/completions`) produce identical deterministic decision traces (35 passing tests across 4 workspace packages).
 
 ### Phase 3 — Resilience, Budgets & Security Hardening (`@arbitergate/core`, `@arbitergate/persistence`)
 - [ ] Per-provider Circuit Breaker (`CLOSED` / `OPEN` / `HALF_OPEN`), bounded retries with exponential backoff + jitter, global request deadline propagation, and **policy-safe fallback** (pre-first-chunk only).

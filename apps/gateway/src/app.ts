@@ -1,5 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import type { OpenAIErrorResponse } from '@arbitergate/contracts';
+import type { OpenAIErrorResponse, RoutingPolicy } from '@arbitergate/contracts';
+import {
+  DEFAULT_SECURITY_POLICIES,
+  PolicyEngine,
+  RoutingEngine,
+  type EvaluationProfilePort,
+  type ModelHealthPort,
+} from '@arbitergate/core';
 import { ProviderError, redactSecrets } from '@arbitergate/providers';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
@@ -13,6 +20,7 @@ import {
 import { registerChatCompletionsRoutes } from './routes/chat-completions.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerModelsRoutes } from './routes/models.js';
+import { registerRoutingSimulateRoutes } from './routes/routing-simulate.js';
 import {
   ApiKeyAuthenticator,
   type ApiKeyEntry,
@@ -29,6 +37,11 @@ declare module 'fastify' {
 export interface BuildGatewayAppOptions {
   catalog: ModelCatalog;
   apiKeys: ApiKeyEntry[];
+  policies?: RoutingPolicy[];
+  policyEngine?: PolicyEngine;
+  healthPort?: ModelHealthPort;
+  evaluationProfilePort?: EvaluationProfilePort;
+  environment?: string;
   bodyLimitBytes?: number;
   upstreamTimeoutMs?: number;
   logLevel?: 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'silent';
@@ -37,7 +50,16 @@ export interface BuildGatewayAppOptions {
 
 export async function buildGatewayApp(options: BuildGatewayAppOptions): Promise<FastifyInstance> {
   const version = options.version ?? '0.1.0';
+  const environment = options.environment ?? 'production';
   const authenticator = new ApiKeyAuthenticator(options.apiKeys);
+  const policyEngine =
+    options.policyEngine ?? new PolicyEngine(options.policies ?? DEFAULT_SECURITY_POLICIES);
+  const routingEngine = new RoutingEngine({
+    registry: options.catalog.getRegistry(),
+    policyEngine,
+    healthPort: options.healthPort,
+    evaluationProfilePort: options.evaluationProfilePort,
+  });
 
   const app = Fastify({
     bodyLimit: options.bodyLimitBytes ?? 2 * 1024 * 1024,
@@ -73,7 +95,7 @@ export async function buildGatewayApp(options: BuildGatewayAppOptions): Promise<
       info: {
         title: 'ArbiterGate Inference Gateway API',
         description:
-          'OpenAI-compatible LLM inference gateway with policy-driven routing, SSRF protection, and safe SSE streaming.',
+          'OpenAI-compatible LLM inference gateway with deterministic policy-driven routing, explainable decision traces, SSRF protection, and safe SSE streaming.',
         version,
       },
       components: {
@@ -97,7 +119,7 @@ export async function buildGatewayApp(options: BuildGatewayAppOptions): Promise<
     },
   });
 
-  // Protect all /v1/* inference and model endpoints with timing-safe SHA-256 API key verification
+  // Protect all /v1/* inference, routing simulation, and model endpoints with timing-safe SHA-256 auth
   app.addHook('onRequest', async (request, reply) => {
     const urlPath = request.url.split('?')[0] ?? request.url;
     if (!urlPath.startsWith('/v1/')) {
@@ -178,7 +200,11 @@ export async function buildGatewayApp(options: BuildGatewayAppOptions): Promise<
 
   registerHealthRoutes(app, options.catalog, version);
   registerModelsRoutes(app, options.catalog);
-  registerChatCompletionsRoutes(app, options.catalog, options.upstreamTimeoutMs ?? 60_000);
+  registerChatCompletionsRoutes(app, options.catalog, routingEngine, {
+    upstreamTimeoutMs: options.upstreamTimeoutMs ?? 60_000,
+    environment,
+  });
+  registerRoutingSimulateRoutes(app, routingEngine, { environment });
 
   return app;
 }

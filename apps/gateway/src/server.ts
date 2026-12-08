@@ -1,14 +1,22 @@
 import { buildGatewayApp } from './app.js';
-import { createCatalogFromEnv, loadEnvConfig, parseApiKeyEntries } from './config.js';
+import {
+  createCatalogFromEnv,
+  loadEnvConfig,
+  loadPoliciesFromEnv,
+  parseApiKeyEntries,
+} from './config.js';
 
 async function main(): Promise<void> {
   const config = loadEnvConfig();
   const catalog = createCatalogFromEnv(config);
   const apiKeys = parseApiKeyEntries(config.ARBITERGATE_API_KEYS);
+  const policies = loadPoliciesFromEnv(config);
 
   const app = await buildGatewayApp({
     catalog,
     apiKeys,
+    policies,
+    environment: config.NODE_ENV,
     bodyLimitBytes: config.BODY_LIMIT_BYTES,
     upstreamTimeoutMs: config.UPSTREAM_TIMEOUT_MS,
     logLevel: config.LOG_LEVEL,

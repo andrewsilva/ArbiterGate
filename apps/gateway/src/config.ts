@@ -1,4 +1,9 @@
-import type { ModelDescriptor } from '@arbitergate/contracts';
+import {
+  PolicyDocumentSchema,
+  type ModelDescriptor,
+  type RoutingPolicy,
+} from '@arbitergate/contracts';
+import { DEFAULT_SECURITY_POLICIES } from '@arbitergate/core';
 import {
   AnthropicAdapter,
   OllamaAdapter,
@@ -19,6 +24,7 @@ const EnvSchema = z.object({
   BODY_LIMIT_BYTES: z.coerce.number().int().positive().default(2 * 1024 * 1024),
   UPSTREAM_TIMEOUT_MS: z.coerce.number().int().positive().default(60_000),
   ARBITERGATE_API_KEYS: z.string().default(''),
+  ARBITERGATE_POLICIES_JSON: z.string().optional(),
   ALLOW_PRIVATE_PROVIDER_HOSTS: z
     .enum(['true', 'false'])
     .default('false')
@@ -101,6 +107,15 @@ function buildDefaultDescriptor(
     priority: execution === 'local' ? 10 : 50,
     tags: [execution, provider],
   };
+}
+
+export function loadPoliciesFromEnv(config: GatewayEnvConfig): RoutingPolicy[] {
+  if (!config.ARBITERGATE_POLICIES_JSON || !config.ARBITERGATE_POLICIES_JSON.trim()) {
+    return DEFAULT_SECURITY_POLICIES;
+  }
+  const parsed = JSON.parse(config.ARBITERGATE_POLICIES_JSON) as unknown;
+  const doc = PolicyDocumentSchema.parse(parsed);
+  return doc.policies;
 }
 
 export function createCatalogFromEnv(config: GatewayEnvConfig): ModelCatalog {

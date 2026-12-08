@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@arbitergate/contracts": "workspace:*",
+    "@arbitergate/core": "workspace:*",
     "@arbitergate/providers": "workspace:*",
     "@fastify/swagger": "^9.9.6",
     "@fastify/swagger-ui": "^6.1.5",

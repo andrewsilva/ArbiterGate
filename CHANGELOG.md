@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Phase 2 — Intelligent Routing & Policy Engine (`@arbitergate/core`):**
+  - Added zero-infrastructure `@arbitergate/core` package (`scope:core`) with `ModelRegistry` (explicit capabilities, execution locality tier, and versioned USD cost estimation) and domain ports (`ModelHealthPort`, `EvaluationProfilePort`, `TelemetrySinkPort`).
+  - Implemented declarative `PolicyEngine` with strict three-tier precedence (`hard_constraint` > `soft_preference` > `default_strategy`), load-time conflict validation (contradictory execution/provider/model rules, duplicate IDs), and prompt-injection isolation (Threat Model T-02).
+  - Implemented 9-stage deterministic `RoutingEngine` supporting `explicit`, `priority`, `lowest-cost`, `lowest-latency`, `capability-based`, `local-first`, and `evaluation_driven` strategies with fail-closed `422`/`503` enforcement and policy-safe fallback ordering.
+  - Wired `RoutingEngine` into `@arbitergate/gateway` with on-demand `RoutingDecisionTrace` (`x-arbiter-explain: true` in buffered JSON & SSE response headers) and `POST /v1/routing/simulate` dry-run endpoint documented in OpenAPI 3.1.
+  - Verified Phase 2 acceptance criteria: `0` cloud calls under restricted-data local outage and deterministic parity between simulator and live router (35 passing tests).
 - **Phase 1 — Monorepo Bootstrap & Gateway Foundation:**
   - Bootstrapped Nx 24 + pnpm 10 + TypeScript 6.0 strict monorepo with ESLint 10 (`@nx/enforce-module-boundaries`), Vitest 5, GitHub Actions CI (`.github/workflows/ci.yml`), and Docker Compose (`postgres:18-alpine` + `valkey/valkey:8-alpine`).
   - Added `@arbitergate/contracts` with Zod 4 schemas for OpenAI-compatible Chat Completions (buffered & SSE chunks), `ModelDescriptor`, `RoutingPolicy`, `RoutingDecisionTrace`, `EvaluationProfile`, and normalized provider errors.
