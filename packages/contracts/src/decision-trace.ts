@@ -52,12 +52,45 @@ export const SelectedCandidateSchema = z.object({
 });
 export type SelectedCandidate = z.infer<typeof SelectedCandidateSchema>;
 
+export const TaskComplexitySchema = z.enum(['low', 'medium', 'high']);
+export type TaskComplexity = z.infer<typeof TaskComplexitySchema>;
+
+export const TaskClassificationSchema = z.object({
+  category: TaskCategorySchema,
+  complexity: TaskComplexitySchema,
+  confidence: z.number().min(0).max(1),
+  source: z.enum(['explicit_header', 'deterministic', 'lightweight_scorer']),
+  signals: z.array(z.string().min(1)),
+  latencyMs: z.number().nonnegative(),
+});
+export type TaskClassification = z.infer<typeof TaskClassificationSchema>;
+
+export const EscalationTriggerSchema = z.enum([
+  'invalid_json',
+  'schema_mismatch',
+  'invalid_tool_call',
+  'length_truncation',
+  'empty_response',
+]);
+export type EscalationTrigger = z.infer<typeof EscalationTriggerSchema>;
+
+export const EscalationSummarySchema = z.object({
+  escalated: z.boolean(),
+  hops: z.number().int().nonnegative(),
+  trigger: EscalationTriggerSchema.optional(),
+  initialModelId: z.string().min(1).optional(),
+  finalModelId: z.string().min(1).optional(),
+  reason: z.string().min(1).optional(),
+});
+export type EscalationSummary = z.infer<typeof EscalationSummarySchema>;
+
 export const RoutingDecisionTraceSchema = z.object({
   decisionId: z.string().min(1),
   requestId: z.string().min(1),
   timestamp: z.iso.datetime(),
   strategy: RoutingStrategySchema,
   taskCategory: TaskCategorySchema.optional(),
+  taskClassification: TaskClassificationSchema.optional(),
   sensitivity: DataSensitivitySchema.optional(),
   selected: SelectedCandidateSchema.nullable(),
   fallbackOrder: z.array(z.string().min(1)),

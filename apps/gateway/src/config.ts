@@ -88,6 +88,25 @@ const EnvSchema = z.object({
     .string()
     .optional()
     .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined)),
+
+  // Phase 5: Safe Model Escalation, Response Cache & Optional Dev Project Budgets
+  SAFE_ESCALATION_ENABLED: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
+  SAFE_ESCALATION_MAX_HOPS: z.coerce.number().int().min(0).max(3).default(1),
+  RESPONSE_CACHE_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  RESPONSE_CACHE_MODE: z.enum(['exact', 'semantic']).default('exact'),
+  RESPONSE_CACHE_TTL_MS: z.coerce.number().int().positive().default(300_000),
+  RESPONSE_CACHE_MAX_ENTRIES: z.coerce.number().int().positive().default(1_000),
+  RESPONSE_CACHE_SIMILARITY_THRESHOLD: z.coerce.number().min(0.5).max(1).default(0.9),
+  ARBITERGATE_PROJECT_BUDGETS_JSON: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined)),
 });
 
 export type GatewayEnvConfig = z.infer<typeof EnvSchema>;

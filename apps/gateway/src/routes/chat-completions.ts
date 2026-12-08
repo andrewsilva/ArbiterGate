@@ -7,12 +7,16 @@ import {
   type ChatCompletionChunk,
   type OpenAIErrorResponse,
 } from '@arbitergate/contracts';
-import type {
-  BudgetStorePort,
-  RateLimiterPort,
-  ResilientExecutor,
-  RoutingEngine,
-  TelemetrySinkPort,
+import {
+  executeWithSafeEscalation,
+  type BudgetStorePort,
+  type EscalationPolicyOptions,
+  type RateLimiterPort,
+  type ResilientExecutor,
+  type ResponseCachePort,
+  type RoutingEngine,
+  type TelemetryEvent,
+  type TelemetrySinkPort,
 } from '@arbitergate/core';
 import { ProviderError, redactSecrets } from '@arbitergate/providers';
 import { SpanStatusCode, type Tracer } from '@opentelemetry/api';
@@ -50,8 +54,16 @@ function formatSseErrorEvent(err: unknown): string {
 
 function emitTelemetryFailOpen(
   sink: TelemetrySinkPort | undefined,
-  event: Parameters<TelemetrySinkPort['emit']>[0]
+  event: TelemetryEvent,
+  onEvent?: (event: TelemetryEvent) => void
 ): void {
+  if (onEvent) {
+    try {
+      onEvent(event);
+    } catch {
+      // Never affect live inference
+    }
+  }
   if (!sink) return;
   try {
     void Promise.resolve(sink.emit(event)).catch(() => undefined);
@@ -69,6 +81,9 @@ export interface ChatCompletionsRouteOptions {
   executor: ResilientExecutor;
   tracer: Tracer;
   telemetrySink?: TelemetrySinkPort;
+  responseCache?: ResponseCachePort;
+  escalationPolicy?: EscalationPolicyOptions;
+  onTelemetryEvent?: (event: TelemetryEvent) => void;
 }
 
 export function registerChatCompletionsRoutes(
@@ -195,17 +210,21 @@ export function registerChatCompletionsRoutes(
               ? 'policy_violation_error'
               : 'invalid_request_error';
         spans.endRootError(decision.errorCode, decision.errorMessage, overheadMs);
-        emitTelemetryFailOpen(options.telemetrySink, {
-          requestId: request.id,
-          projectId,
-          trace: decision.trace,
-          status: 'error',
-          totalLatencyMs: overheadMs,
-          gatewayOverheadMs: overheadMs,
-          upstreamLatencyMs: 0,
-          stream: body.stream === true,
-          errorCode: decision.errorCode,
-        });
+        emitTelemetryFailOpen(
+          options.telemetrySink,
+          {
+            requestId: request.id,
+            projectId,
+            trace: decision.trace,
+            status: 'error',
+            totalLatencyMs: overheadMs,
+            gatewayOverheadMs: overheadMs,
+            upstreamLatencyMs: 0,
+            stream: body.stream === true,
+            errorCode: decision.errorCode,
+          },
+          options.onTelemetryEvent
+        );
         return reply.status(decision.httpStatus).send({
           error: {
             message: decision.errorMessage,
@@ -215,6 +234,85 @@ export function registerChatCompletionsRoutes(
           },
           x_arbiter: decision.trace,
         });
+      }
+
+      // Experimental Project-Scoped Exact/Semantic Response Cache (Phase 5 — buffered only)
+      const policyFingerprint = decision.trace.appliedPolicies
+        .map((p) => `${p.id}:${p.tier}`)
+        .join('|');
+      const cacheBypassHeader = request.headers['x-arbiter-cache'] === 'bypass';
+      const cacheInput = {
+        projectId,
+        modelId: decision.selectedModel.id,
+        request: body,
+        ...(decision.trace.sensitivity ? { sensitivity: decision.trace.sensitivity } : {}),
+        policyFingerprint,
+        bypass: cacheBypassHeader,
+      };
+      let cacheStatus: 'hit' | 'miss' | 'bypass' | undefined;
+
+      if (options.responseCache) {
+        const lookup = options.responseCache.lookup(cacheInput);
+        cacheStatus = lookup.status;
+        if (lookup.status === 'hit') {
+          const overheadMs = roundMs(performance.now() - startNs);
+          reply.header('x-arbiter-cache', 'HIT');
+          reply.header('x-arbiter-cache-match', lookup.matchType);
+          reply.header('x-arbiter-provider', decision.selectedModel.provider);
+          reply.header('x-arbiter-model', decision.selectedModel.id);
+          reply.header('x-arbiter-attempts', '0');
+          reply.header('x-arbiter-fallback-used', 'false');
+          reply.header('x-arbiter-escalated', 'false');
+          reply.header('x-arbiter-overhead-ms', String(overheadMs));
+          reply.header('x-arbiter-upstream-ms', '0');
+
+          spans.rootSpan.setAttributes({
+            'arbitergate.cache.status': 'hit',
+            'arbitergate.cache.match_type': lookup.matchType,
+            'arbitergate.cache.similarity': lookup.similarity,
+          });
+          spans.endRootOk({
+            gatewayOverheadMs: overheadMs,
+            upstreamLatencyMs: 0,
+            executedModelId: decision.selectedModel.id,
+            executedProvider: decision.selectedModel.provider,
+            attempts: 0,
+            fallbackUsed: false,
+            promptTokens: lookup.response.usage?.prompt_tokens,
+            completionTokens: lookup.response.usage?.completion_tokens,
+            costUsd: 0,
+          });
+
+          emitTelemetryFailOpen(
+            options.telemetrySink,
+            {
+              requestId: request.id,
+              projectId,
+              trace: decision.trace,
+              status: 'ok',
+              totalLatencyMs: overheadMs,
+              gatewayOverheadMs: overheadMs,
+              upstreamLatencyMs: 0,
+              executedModelId: decision.selectedModel.id,
+              executedProvider: decision.selectedModel.provider,
+              attempts: 0,
+              fallbackUsed: false,
+              escalated: false,
+              cacheStatus: 'hit',
+              stream: false,
+              promptTokens: lookup.response.usage?.prompt_tokens,
+              completionTokens: lookup.response.usage?.completion_tokens,
+              estimatedCostUsd: 0,
+            },
+            options.onTelemetryEvent
+          );
+
+          return reply.status(200).send(
+            explain ? { ...lookup.response, x_arbiter: decision.trace } : lookup.response
+          );
+        }
+        reply.header('x-arbiter-cache', lookup.status === 'miss' ? 'MISS' : 'BYPASS');
+        spans.rootSpan.setAttribute('arbitergate.cache.status', lookup.status);
       }
 
       // Atomic Pre-Flight Budget Reservation (Threat Model T-04)
@@ -228,17 +326,21 @@ export function registerChatCompletionsRoutes(
       if (!reservation.allowed) {
         const overheadMs = roundMs(performance.now() - startNs);
         spans.endRootError('budget_exceeded', `Project "${projectId}" budget limit exceeded`, overheadMs);
-        emitTelemetryFailOpen(options.telemetrySink, {
-          requestId: request.id,
-          projectId,
-          trace: decision.trace,
-          status: 'error',
-          totalLatencyMs: overheadMs,
-          gatewayOverheadMs: overheadMs,
-          upstreamLatencyMs: 0,
-          stream: body.stream === true,
-          errorCode: 'budget_exceeded',
-        });
+        emitTelemetryFailOpen(
+          options.telemetrySink,
+          {
+            requestId: request.id,
+            projectId,
+            trace: decision.trace,
+            status: 'error',
+            totalLatencyMs: overheadMs,
+            gatewayOverheadMs: overheadMs,
+            upstreamLatencyMs: 0,
+            stream: body.stream === true,
+            errorCode: 'budget_exceeded',
+          },
+          options.onTelemetryEvent
+        );
         return reply.status(402).send({
           error: {
             message: `Project "${projectId}" budget limit exceeded.`,
@@ -310,7 +412,7 @@ export function registerChatCompletionsRoutes(
           upstreamSpan.setStatus({ code: SpanStatusCode.OK });
           upstreamSpan.end();
 
-          const actualCostUsd = exec.result.usage
+          const initialCostUsd = exec.result.usage
             ? catalog
                 .getRegistry()
                 .estimateCost(
@@ -324,49 +426,170 @@ export function registerChatCompletionsRoutes(
             await options.budgetStore.settle({
               projectId,
               reservationId: reservation.reservationId,
-              actualCostUsd,
+              actualCostUsd: initialCostUsd,
             });
           }
 
-          reply.header('x-arbiter-provider', exec.executedModel.provider);
-          reply.header('x-arbiter-model', exec.executedModel.id);
-          reply.header('x-arbiter-attempts', String(exec.attempts.length));
+          // Phase 5: Verifiable Safe Model Escalation (ADR-0005 — buffered-only, policy & budget safe)
+          let escalationCostUsd = 0;
+          let escalationAttemptCount = 0;
+          const escalation = await executeWithSafeEscalation({
+            request: body,
+            initialModel: exec.executedModel,
+            initialResponse: exec.result,
+            policyCompliantFallbacks: decision.fallbackModels,
+            ...(options.escalationPolicy ? { policy: options.escalationPolicy } : {}),
+            deadlineAtMs: startNs + options.upstreamTimeoutMs,
+            canAffordEscalation: async (targetModel) => {
+              const estTargetCost = catalog
+                .getRegistry()
+                .estimateCost(
+                  targetModel,
+                  exec.result.usage?.prompt_tokens ?? 256,
+                  exec.result.usage?.completion_tokens ?? 256
+                ).estimatedCostUsd;
+              const state = await options.budgetStore.getBudgetState(projectId);
+              if (!state) return true;
+              return state.remainingUsd >= estTargetCost;
+            },
+            executeModel: async (targetModel) => {
+              const adapter = catalog.getAdapterForModel(targetModel.id);
+              if (!adapter) {
+                throw new ProviderError({
+                  code: 'network_error',
+                  provider: targetModel.provider,
+                  httpStatus: 503,
+                  retryable: false,
+                  message: `No execution adapter registered for escalation model "${targetModel.id}".`,
+                });
+              }
+              const estTargetCost = catalog
+                .getRegistry()
+                .estimateCost(
+                  targetModel,
+                  exec.result.usage?.prompt_tokens ?? 256,
+                  exec.result.usage?.completion_tokens ?? 256
+                ).estimatedCostUsd;
+              const escResId = `res_${request.id}_esc_${escalationAttemptCount + 1}`;
+              const escReservation = await options.budgetStore.reserve({
+                projectId,
+                reservationId: escResId,
+                estimatedCostUsd: estTargetCost,
+              });
+              if (!escReservation.allowed) {
+                throw new Error('Escalation budget reservation denied');
+              }
+              escalationAttemptCount++;
+              try {
+                const remainingMs = Math.max(
+                  500,
+                  Math.round(startNs + options.upstreamTimeoutMs - performance.now())
+                );
+                const res = await adapter.complete(body, {
+                  signal: abortController.signal,
+                  timeoutMs: remainingMs,
+                  requestId: request.id,
+                  modelOverride: targetModel.providerModelId,
+                  responseModelId: targetModel.id,
+                  providerOptions: body.x_arbiter?.providerOptions,
+                });
+                const hopCost = res.usage
+                  ? catalog
+                      .getRegistry()
+                      .estimateCost(targetModel, res.usage.prompt_tokens, res.usage.completion_tokens)
+                      .estimatedCostUsd
+                  : estTargetCost;
+                escalationCostUsd += hopCost;
+                if (escReservation.reservationId) {
+                  await options.budgetStore.settle({
+                    projectId,
+                    reservationId: escReservation.reservationId,
+                    actualCostUsd: hopCost,
+                  });
+                }
+                return res;
+              } catch (escErr) {
+                if (escReservation.reservationId) {
+                  await options.budgetStore
+                    .release({ projectId, reservationId: escReservation.reservationId })
+                    .catch(() => undefined);
+                }
+                throw escErr;
+              }
+            },
+          });
+
+          const finalModel = escalation.finalModel;
+          const finalResponse = escalation.response;
+          const totalCostUsd = initialCostUsd + escalationCostUsd;
+          const totalAttempts = exec.attempts.length + escalationAttemptCount;
+          const totalUpstreamMs = roundMs(performance.now() - upstreamStartNs);
+
+          if (options.responseCache && cacheStatus === 'miss') {
+            options.responseCache.store(cacheInput, finalResponse);
+          }
+
+          reply.header('x-arbiter-provider', finalModel.provider);
+          reply.header('x-arbiter-model', finalModel.id);
+          reply.header('x-arbiter-attempts', String(totalAttempts));
           reply.header('x-arbiter-fallback-used', String(exec.fallbackUsed));
+          reply.header('x-arbiter-escalated', String(escalation.summary.escalated));
+          if (escalation.summary.trigger) {
+            reply.header('x-arbiter-escalation-trigger', escalation.summary.trigger);
+          }
           reply.header('x-arbiter-overhead-ms', String(gatewayOverheadMs));
-          reply.header('x-arbiter-upstream-ms', String(upstreamLatencyMs));
+          reply.header('x-arbiter-upstream-ms', String(totalUpstreamMs));
+
+          spans.rootSpan.setAttributes({
+            'arbitergate.escalation.escalated': escalation.summary.escalated,
+            'arbitergate.escalation.hops': escalation.summary.hops,
+            ...(escalation.summary.trigger
+              ? { 'arbitergate.escalation.trigger': escalation.summary.trigger }
+              : {}),
+          });
 
           spans.endRootOk({
             gatewayOverheadMs,
-            upstreamLatencyMs,
-            executedModelId: exec.executedModel.id,
-            executedProvider: exec.executedModel.provider,
-            attempts: exec.attempts.length,
+            upstreamLatencyMs: totalUpstreamMs,
+            executedModelId: finalModel.id,
+            executedProvider: finalModel.provider,
+            attempts: totalAttempts,
             fallbackUsed: exec.fallbackUsed,
-            promptTokens: exec.result.usage?.prompt_tokens,
-            completionTokens: exec.result.usage?.completion_tokens,
-            costUsd: actualCostUsd,
+            promptTokens: finalResponse.usage?.prompt_tokens,
+            completionTokens: finalResponse.usage?.completion_tokens,
+            costUsd: totalCostUsd,
           });
 
-          emitTelemetryFailOpen(options.telemetrySink, {
-            requestId: request.id,
-            projectId,
-            trace: decision.trace,
-            status: 'ok',
-            totalLatencyMs: roundMs(performance.now() - startNs),
-            gatewayOverheadMs,
-            upstreamLatencyMs,
-            executedModelId: exec.executedModel.id,
-            executedProvider: exec.executedModel.provider,
-            attempts: exec.attempts.length,
-            fallbackUsed: exec.fallbackUsed,
-            stream: false,
-            promptTokens: exec.result.usage?.prompt_tokens,
-            completionTokens: exec.result.usage?.completion_tokens,
-            estimatedCostUsd: actualCostUsd,
-          });
+          emitTelemetryFailOpen(
+            options.telemetrySink,
+            {
+              requestId: request.id,
+              projectId,
+              trace: decision.trace,
+              status: 'ok',
+              totalLatencyMs: roundMs(performance.now() - startNs),
+              gatewayOverheadMs,
+              upstreamLatencyMs: totalUpstreamMs,
+              executedModelId: finalModel.id,
+              executedProvider: finalModel.provider,
+              attempts: totalAttempts,
+              fallbackUsed: exec.fallbackUsed,
+              escalated: escalation.summary.escalated,
+              ...(escalation.summary.trigger
+                ? { escalationTrigger: escalation.summary.trigger }
+                : {}),
+              escalationHops: escalation.summary.hops,
+              ...(cacheStatus ? { cacheStatus } : {}),
+              stream: false,
+              promptTokens: finalResponse.usage?.prompt_tokens,
+              completionTokens: finalResponse.usage?.completion_tokens,
+              estimatedCostUsd: totalCostUsd,
+            },
+            options.onTelemetryEvent
+          );
 
           return reply.status(200).send(
-            explain ? { ...exec.result, x_arbiter: decision.trace } : exec.result
+            explain ? { ...finalResponse, x_arbiter: decision.trace } : finalResponse
           );
         } catch (err) {
           const code = err instanceof ProviderError ? err.code : 'execution_failed';
@@ -380,17 +603,21 @@ export function registerChatCompletionsRoutes(
               .release({ projectId, reservationId: reservation.reservationId })
               .catch(() => undefined);
           }
-          emitTelemetryFailOpen(options.telemetrySink, {
-            requestId: request.id,
-            projectId,
-            trace: decision.trace,
-            status: 'error',
-            totalLatencyMs: roundMs(performance.now() - startNs),
-            gatewayOverheadMs,
-            upstreamLatencyMs: roundMs(performance.now() - upstreamStartNs),
-            stream: false,
-            errorCode: code,
-          });
+          emitTelemetryFailOpen(
+            options.telemetrySink,
+            {
+              requestId: request.id,
+              projectId,
+              trace: decision.trace,
+              status: 'error',
+              totalLatencyMs: roundMs(performance.now() - startNs),
+              gatewayOverheadMs,
+              upstreamLatencyMs: roundMs(performance.now() - upstreamStartNs),
+              stream: false,
+              errorCode: code,
+            },
+            options.onTelemetryEvent
+          );
           throw err;
         } finally {
           reply.raw.off('close', onClientClose);
@@ -442,17 +669,21 @@ export function registerChatCompletionsRoutes(
             .release({ projectId, reservationId: reservation.reservationId })
             .catch(() => undefined);
         }
-        emitTelemetryFailOpen(options.telemetrySink, {
-          requestId: request.id,
-          projectId,
-          trace: decision.trace,
-          status: 'error',
-          totalLatencyMs: roundMs(performance.now() - startNs),
-          gatewayOverheadMs,
-          upstreamLatencyMs: roundMs(performance.now() - upstreamStartNs),
-          stream: true,
-          errorCode: code,
-        });
+        emitTelemetryFailOpen(
+          options.telemetrySink,
+          {
+            requestId: request.id,
+            projectId,
+            trace: decision.trace,
+            status: 'error',
+            totalLatencyMs: roundMs(performance.now() - startNs),
+            gatewayOverheadMs,
+            upstreamLatencyMs: roundMs(performance.now() - upstreamStartNs),
+            stream: true,
+            errorCode: code,
+          },
+          options.onTelemetryEvent
+        );
         throw err;
       }
 
@@ -589,25 +820,29 @@ export function registerChatCompletionsRoutes(
               .catch(() => undefined);
           }
         }
-        emitTelemetryFailOpen(options.telemetrySink, {
-          requestId: request.id,
-          projectId,
-          trace: decision.trace,
-          status: streamSucceeded ? 'ok' : 'error',
-          totalLatencyMs: roundMs(performance.now() - startNs),
-          gatewayOverheadMs,
-          upstreamLatencyMs,
-          ttftMs,
-          executedModelId: streamExec.executedModel.id,
-          executedProvider: streamExec.executedModel.provider,
-          attempts: streamExec.attempts.length,
-          fallbackUsed: streamExec.fallbackUsed,
-          stream: true,
-          promptTokens: streamUsage?.prompt_tokens,
-          completionTokens: streamUsage?.completion_tokens,
-          estimatedCostUsd: finalCost,
-          ...(streamErrorCode ? { errorCode: streamErrorCode } : {}),
-        });
+        emitTelemetryFailOpen(
+          options.telemetrySink,
+          {
+            requestId: request.id,
+            projectId,
+            trace: decision.trace,
+            status: streamSucceeded ? 'ok' : 'error',
+            totalLatencyMs: roundMs(performance.now() - startNs),
+            gatewayOverheadMs,
+            upstreamLatencyMs,
+            ttftMs,
+            executedModelId: streamExec.executedModel.id,
+            executedProvider: streamExec.executedModel.provider,
+            attempts: streamExec.attempts.length,
+            fallbackUsed: streamExec.fallbackUsed,
+            stream: true,
+            promptTokens: streamUsage?.prompt_tokens,
+            completionTokens: streamUsage?.completion_tokens,
+            estimatedCostUsd: finalCost,
+            ...(streamErrorCode ? { errorCode: streamErrorCode } : {}),
+          },
+          options.onTelemetryEvent
+        );
       }
       return;
     }

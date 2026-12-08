@@ -38,6 +38,10 @@ export interface TelemetryEvent {
   executedProvider?: string;
   attempts?: number;
   fallbackUsed?: boolean;
+  escalated?: boolean;
+  escalationTrigger?: string;
+  escalationHops?: number;
+  cacheStatus?: 'hit' | 'miss' | 'bypass';
   stream?: boolean;
   promptTokens?: number;
   completionTokens?: number;

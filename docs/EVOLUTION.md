@@ -12,7 +12,8 @@ This document tracks the phased delivery of **ArbiterGate** from Phase 0 through
   - **Phase 2 (Intelligent Routing & Policy Engine — `@arbitergate/core`, 9-Stage Deterministic Router, `POST /v1/routing/simulate`)**
   - **Phase 3 (Resilience, Budgets & Security Hardening — Circuit Breaker, Policy-Safe Fallback, `@arbitergate/persistence`, Threat Model T-01..T-10 Suite)**
   - **Phase 4 (Observability, EvalLoom Integration & MVP `v0.1.0` Benchmarks — OpenTelemetry, `integrations/evalloom`, Examples, Measured Benchmarks A & C)**
-- **Next Up:** **Phase 5 (Hybrid Intelligence Post-v0.1 — Task Complexity Classifier, Closed-Loop Eval Routing, Safe Model Escalation, Benchmarks B/D/E)**
+  - **Phase 5 (Hybrid Intelligence — `DeterministicTaskClassifier`, Closed-Loop `evaluation_driven` Auto-Classification, Verifiable Safe Model Escalation, Project-Scoped Exact/Semantic Cache, Control Plane Overview API, Measured Benchmarks B/D/E)**
+- **Next Up:** **Phase 6 (Distribution & Developer Experience — `@arbitergate/dashboard` Angular 22 Admin UI + Interactive Routing Simulator, `@arbitergate/sdk`, Full-Stack Docker Compose)**
 
 ---
 
@@ -51,12 +52,13 @@ This document tracks the phased delivery of **ArbiterGate** from Phase 0 through
 - [x] Reproducible **Benchmark A (Gateway Overhead)** (`pnpm bench:a`) and **Benchmark C (Resilience)** (`pnpm bench:c`) scripts & real measured reports in `benchmarks/reports/`.
 - **Acceptance Criteria:** All MVP `v0.1.0` checks green across 6 workspace packages; gateway internal overhead measured (`0.14–0.24 ms` P99 buffered, `0.09–1.06 ms` P99 SSE) and published honestly alongside limitations; Benchmark C proves `0` policy violations and `1.06x` bounded retry amplification; EvalLoom outage causes `0` failed inference calls.
 
-### Phase 5 — Hybrid Intelligence (Post-v0.1)
-- [ ] Deterministic + lightweight task complexity classification (`classification`, `extraction`, `coding`, `reasoning`, `tool_calling`, etc.).
-- [ ] Closed-loop `evaluation_driven` routing powered by versioned EvalLoom `EvaluationProfile`s.
-- [ ] Verifiable **Safe Model Escalation** (schema/tool-call validation triggers, buffered-only, budget & privacy compliant).
-- [ ] **Benchmark B (Cost vs Quality)**, **Benchmark D (Hybrid Local vs Cloud)**, and **Benchmark E (Routing Intelligence)**.
-- [ ] Experimental project-scoped exact/semantic cache with measured false-hit rate.
+### Phase 5 — Hybrid Intelligence (Post-v0.1) — Done
+- [x] Deterministic + lightweight task complexity classification (`DeterministicTaskClassifier` covering `classification`, `extraction`, `summarization`, `coding`, `reasoning`, `tool_calling`, `creative`, `general`, preserving Threat Model T-02 prompt-injection isolation).
+- [x] Closed-loop `evaluation_driven` routing powered by auto-classified task categories + sample-size confidence weighting + versioned EvalLoom `EvaluationProfile`s.
+- [x] Verifiable **Safe Model Escalation** (`executeWithSafeEscalation`: `invalid_json`, `schema_mismatch`, `invalid_tool_call`, `length_truncation`, `empty_response`; buffered-only, policy-compliant fallback targets only, budget & deadline guarded).
+- [x] Reproducible **Benchmark B (Cost vs Quality)** (`pnpm bench:b`), **Benchmark D (Hybrid Local vs Cloud)** (`pnpm bench:d`), and **Benchmark E (Routing Intelligence & Cache False-Hit Rate)** (`pnpm bench:e`) scripts & real reports in `benchmarks/reports/`.
+- [x] Experimental project-scoped exact/semantic cache (`InMemoryResponseCache` with strict tenant & sensitivity isolation, LRU+TTL, and measured false-hit rate in Benchmark E) + dashboard-ready read APIs (`GET /v1/policies`, `GET /v1/gateway/overview`).
+- **Acceptance Criteria:** `DeterministicTaskClassifier` achieves `97.5%` Macro-F1 at `0.011 ms` P50 (`$0` cost); Safe Model Escalation recovers malformed JSON on public tasks while executing `0` cloud escalations on `sensitivity=restricted`; tenant-isolated cache & overview endpoints pass all 66 tests across 6 workspace packages.
 
 ### Phase 6 — Distribution & Developer Experience
 - [ ] `@arbitergate/dashboard` (Angular 22 Admin UI + interactive Routing Simulator).

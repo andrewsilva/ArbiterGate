@@ -92,7 +92,18 @@ function makeStubAdapter(
 }
 
 function stripNonDeterministicTraceFields(trace: RoutingDecisionTrace) {
-  const { decisionId: _d, requestId: _r, timestamp: _t, decisionLatencyMs: _l, ...rest } = trace;
+  const {
+    decisionId: _d,
+    requestId: _r,
+    timestamp: _t,
+    decisionLatencyMs: _l,
+    taskClassification,
+    ...rest
+  } = trace;
+  if (taskClassification) {
+    const { latencyMs: _cl, ...classificationRest } = taskClassification;
+    return { ...rest, taskClassification: classificationRest };
+  }
   return rest;
 }
 

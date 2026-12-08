@@ -1,11 +1,14 @@
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type {
-  BudgetStorePort,
-  EvaluationProfilePort,
-  RateLimiterPort,
-  TelemetrySinkPort,
+import {
+  InMemoryBudgetStore,
+  InMemoryResponseCache,
+  type BudgetStorePort,
+  type EvaluationProfilePort,
+  type RateLimiterPort,
+  type ResponseCachePort,
+  type TelemetrySinkPort,
 } from '@arbitergate/core';
 import { EvalLoomProfileLoader, EvalLoomTelemetrySink } from '@arbitergate/evalloom';
 import {
@@ -75,6 +78,28 @@ async function main(): Promise<void> {
     cleanups.push(async () => {
       await pg.close().catch(() => undefined);
     });
+  } else if (config.ARBITERGATE_PROJECT_BUDGETS_JSON) {
+    const parsedBudgets = JSON.parse(config.ARBITERGATE_PROJECT_BUDGETS_JSON) as Record<
+      string,
+      number
+    >;
+    const memBudgets = new InMemoryBudgetStore();
+    for (const [projectId, limitUsd] of Object.entries(parsedBudgets)) {
+      if (typeof limitUsd === 'number' && limitUsd > 0) {
+        memBudgets.configureProject({ projectId, limitUsd });
+      }
+    }
+    budgetStore = memBudgets;
+  }
+
+  let responseCache: ResponseCachePort | undefined;
+  if (config.RESPONSE_CACHE_ENABLED) {
+    responseCache = new InMemoryResponseCache({
+      mode: config.RESPONSE_CACHE_MODE,
+      ttlMs: config.RESPONSE_CACHE_TTL_MS,
+      maxEntries: config.RESPONSE_CACHE_MAX_ENTRIES,
+      similarityThreshold: config.RESPONSE_CACHE_SIMILARITY_THRESHOLD,
+    });
   }
 
   // Optional fail-open EvalLoom telemetry exporter (ADR-0006)
@@ -124,6 +149,11 @@ async function main(): Promise<void> {
     rateLimitRpm: config.RATE_LIMIT_RPM,
     telemetrySink,
     evaluationProfilePort,
+    responseCache,
+    escalationPolicy: {
+      enabled: config.SAFE_ESCALATION_ENABLED,
+      maxHops: config.SAFE_ESCALATION_MAX_HOPS,
+    },
     otlpEndpoint: config.OTEL_EXPORTER_OTLP_ENDPOINT,
     environment: config.NODE_ENV,
     bodyLimitBytes: config.BODY_LIMIT_BYTES,

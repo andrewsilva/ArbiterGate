@@ -14,7 +14,7 @@ Rather than acting as a blind API proxy, ArbiterGate acts as a deterministic **i
 2. **Closed-Loop Evaluation-Driven Routing:** Optionally integrates with [EvalLoom](https://github.com/andrewsilva/EvalLoom) so real measured task-category quality, latency, and cost profiles guide live routing decisions while exporting fail-open OpenTelemetry-aligned execution traces back for regression testing.
 3. **Local-First Hybrid Governance & Safe Escalation:** Enforces hard privacy, capability, latency, and budget constraints before optimization, with policy-safe fallbacks, circuit breakers, and verifiable deterministic model escalation.
 
-> **Current Stage:** **MVP `v0.1.0` (Phases 0–4)** complete — OpenAI-compatible Gateway, Policy/Routing Engine, Resilience & Security Hardening, OpenTelemetry, Optional EvalLoom Integration, Examples & Measured Benchmarks A/C. Follow post-MVP milestones in [docs/EVOLUTION.md](docs/EVOLUTION.md).
+> **Current Stage:** **Phase 5 (Hybrid Intelligence)** complete (Phases 0–5 green) — OpenAI-compatible Gateway, Policy/Routing Engine, Resilience & Security Hardening, OpenTelemetry, Optional EvalLoom Integration, Task Classifier, Verifiable Safe Model Escalation, Project-Scoped Cache, and Measured Benchmarks A–E. Next up: **Phase 6 (`@arbitergate/dashboard` Angular 22 Admin UI)**. See [docs/EVOLUTION.md](docs/EVOLUTION.md).
 
 ---
 
@@ -33,7 +33,7 @@ pnpm dev
 - Dry-Run Routing Simulator: `POST /v1/routing/simulate` (deterministic `RoutingDecisionTrace` without upstream inference)
 - Local infra (PostgreSQL 18 + Valkey 8): `docker compose up -d`
 - Executable examples: `pnpm exec tsx examples/hybrid-routing/index.ts`, `pnpm exec tsx examples/evalloom-closed-loop/index.ts`
-- Measured Benchmarks: `pnpm bench:a` ([Report A](benchmarks/reports/benchmark-a-overhead.md)), `pnpm bench:c` ([Report C](benchmarks/reports/benchmark-c-resilience.md))
+- Measured Benchmarks (A–E): `pnpm bench:a` ([A](benchmarks/reports/benchmark-a-overhead.md)), `pnpm bench:b` ([B](benchmarks/reports/benchmark-b-cost-quality.md)), `pnpm bench:c` ([C](benchmarks/reports/benchmark-c-resilience.md)), `pnpm bench:d` ([D](benchmarks/reports/benchmark-d-hybrid-local-cloud.md)), `pnpm bench:e` ([E](benchmarks/reports/benchmark-e-routing-intelligence.md))
 
 ---
 

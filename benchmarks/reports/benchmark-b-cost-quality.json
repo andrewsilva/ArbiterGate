@@ -1,0 +1,89 @@
+{
+  "benchmark": "Benchmark B — Cost vs Quality (Closed-Loop EvalLoom + Safe Escalation)",
+  "datasetVersion": "stratified-60-v1.0.0",
+  "sampleSize": 60,
+  "generatedAt": "2026-12-08T21:38:19.196Z",
+  "environment": {
+    "nodeVersion": "v22.23.1",
+    "platform": "win32 10.0.26200 (x64)",
+    "cpu": "AMD Ryzen 5 7600 6-Core Processor              "
+  },
+  "results": [
+    {
+      "strategy": "always-premium",
+      "samples": 60,
+      "passCount": 55,
+      "passRate": 0.9167,
+      "totalCostUsd": 0.3564,
+      "costSavingsVsPremiumPct": 0,
+      "p95LatencyMs": 1920,
+      "escalationCount": 0,
+      "escalationRate": 0,
+      "misroutingRegretRate": 0
+    },
+    {
+      "strategy": "always-economy",
+      "samples": 60,
+      "passCount": 57,
+      "passRate": 0.95,
+      "totalCostUsd": 0.027464,
+      "costSavingsVsPremiumPct": 92.29,
+      "p95LatencyMs": 1080,
+      "escalationCount": 0,
+      "escalationRate": 0,
+      "misroutingRegretRate": 0.05
+    },
+    {
+      "strategy": "always-local",
+      "samples": 60,
+      "passCount": 48,
+      "passRate": 0.8,
+      "totalCostUsd": 0.002538,
+      "costSavingsVsPremiumPct": 99.29,
+      "p95LatencyMs": 640,
+      "escalationCount": 0,
+      "escalationRate": 0,
+      "misroutingRegretRate": 0.2
+    },
+    {
+      "strategy": "rule-based",
+      "samples": 60,
+      "passCount": 49,
+      "passRate": 0.8167,
+      "totalCostUsd": 0.293952,
+      "costSavingsVsPremiumPct": 17.52,
+      "p95LatencyMs": 1920,
+      "escalationCount": 0,
+      "escalationRate": 0,
+      "misroutingRegretRate": 0.1
+    },
+    {
+      "strategy": "local-first+escalation",
+      "samples": 60,
+      "passCount": 54,
+      "passRate": 0.9,
+      "totalCostUsd": 0.022698,
+      "costSavingsVsPremiumPct": 93.63,
+      "p95LatencyMs": 1590,
+      "escalationCount": 6,
+      "escalationRate": 0.1,
+      "misroutingRegretRate": 0.1
+    },
+    {
+      "strategy": "evaluation-driven+escalation",
+      "samples": 60,
+      "passCount": 55,
+      "passRate": 0.9167,
+      "totalCostUsd": 0.177101,
+      "costSavingsVsPremiumPct": 50.31,
+      "p95LatencyMs": 1920,
+      "escalationCount": 0,
+      "escalationRate": 0,
+      "misroutingRegretRate": 0
+    }
+  ],
+  "limitations": [
+    "Uses ArbiterGate real RoutingEngine, DeterministicTaskClassifier, EvaluationProfile, and executeWithSafeEscalation against deterministic seeded model outcome curves calibrated to published token pricing and amortized local GPU cost ($0.04/$0.08 per 1M tokens).",
+    "Live production pass rates vary by prompt distribution and model version; plug in real EvalLoom experiment JSON via EVALUATION_PROFILE_FILE to reproduce on your own domain tasks."
+  ]
+}

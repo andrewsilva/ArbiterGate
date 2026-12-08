@@ -9,10 +9,14 @@ import {
   ResilientExecutor,
   RoutingEngine,
   type BudgetStorePort,
+  type EscalationPolicyOptions,
   type EvaluationProfilePort,
   type ModelHealthPort,
   type RateLimiterPort,
+  type ResponseCachePort,
   type RetryPolicyOptions,
+  type TaskClassifierPort,
+  type TelemetryEvent,
   type TelemetrySinkPort,
 } from '@arbitergate/core';
 import { ProviderError, redactSecrets } from '@arbitergate/providers';
@@ -27,6 +31,7 @@ import {
   validatorCompiler,
 } from 'fastify-type-provider-zod';
 import { registerChatCompletionsRoutes } from './routes/chat-completions.js';
+import { registerControlPlaneRoutes } from './routes/control-plane.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerModelsRoutes } from './routes/models.js';
 import { registerProjectBudgetRoutes } from './routes/project-budget.js';
@@ -58,6 +63,9 @@ export interface BuildGatewayAppOptions {
   rateLimiter?: RateLimiterPort;
   rateLimitRpm?: number;
   telemetrySink?: TelemetrySinkPort;
+  responseCache?: ResponseCachePort;
+  escalationPolicy?: EscalationPolicyOptions;
+  taskClassifier?: TaskClassifierPort;
   otlpEndpoint?: string;
   otelSpanExporter?: SpanExporter;
   environment?: string;
@@ -73,11 +81,12 @@ export async function buildGatewayApp(options: BuildGatewayAppOptions): Promise<
   const environment = options.environment ?? 'production';
   const upstreamTimeoutMs = options.upstreamTimeoutMs ?? 60_000;
   const authenticator = new ApiKeyAuthenticator(options.apiKeys);
-  const policyEngine =
-    options.policyEngine ?? new PolicyEngine(options.policies ?? DEFAULT_SECURITY_POLICIES);
+  const effectivePolicies = options.policies ?? DEFAULT_SECURITY_POLICIES;
+  const policyEngine = options.policyEngine ?? new PolicyEngine(effectivePolicies);
   const circuitBreaker = options.circuitBreaker ?? new ProviderCircuitBreaker();
   const budgetStore = options.budgetStore ?? new InMemoryBudgetStore();
   const rateLimiter = options.rateLimiter ?? new InMemoryRateLimiter();
+  const healthPort = circuitBreaker.asModelHealthPort(options.healthPort);
   const executor = new ResilientExecutor(circuitBreaker, {
     globalDeadlineMs: upstreamTimeoutMs,
     ...options.retryOptions,
@@ -91,9 +100,22 @@ export async function buildGatewayApp(options: BuildGatewayAppOptions): Promise<
   const routingEngine = new RoutingEngine({
     registry: options.catalog.getRegistry(),
     policyEngine,
-    healthPort: circuitBreaker.asModelHealthPort(options.healthPort),
+    healthPort,
     evaluationProfilePort: options.evaluationProfilePort,
+    taskClassifier: options.taskClassifier,
   });
+
+  // Bounded per-project ring buffer of recent decisions for project-scoped Control Plane overview
+  const recentDecisionsByProject = new Map<string, TelemetryEvent[]>();
+  const MAX_RECENT_DECISIONS_PER_PROJECT = 50;
+  const recordRecentDecision = (event: TelemetryEvent): void => {
+    const list = recentDecisionsByProject.get(event.projectId) ?? [];
+    list.unshift(event);
+    if (list.length > MAX_RECENT_DECISIONS_PER_PROJECT) {
+      list.length = MAX_RECENT_DECISIONS_PER_PROJECT;
+    }
+    recentDecisionsByProject.set(event.projectId, list);
+  };
 
   const app = Fastify({
     bodyLimit: options.bodyLimitBytes ?? 2 * 1024 * 1024,
@@ -244,9 +266,24 @@ export async function buildGatewayApp(options: BuildGatewayAppOptions): Promise<
     executor,
     tracer: tracerHandle.tracer,
     telemetrySink: options.telemetrySink,
+    responseCache: options.responseCache,
+    escalationPolicy: options.escalationPolicy,
+    onTelemetryEvent: recordRecentDecision,
   });
   registerRoutingSimulateRoutes(app, routingEngine, { environment });
   registerProjectBudgetRoutes(app, budgetStore);
+  registerControlPlaneRoutes(app, {
+    catalog: options.catalog,
+    policies: effectivePolicies,
+    healthPort,
+    budgetStore,
+    evaluationProfilePort: options.evaluationProfilePort,
+    responseCache: options.responseCache,
+    environment,
+    getRecentDecisionsForProject: (projectId) => [
+      ...(recentDecisionsByProject.get(projectId) ?? []),
+    ],
+  });
 
   app.addHook('onClose', async () => {
     await tracerHandle.shutdown();

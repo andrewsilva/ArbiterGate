@@ -17,7 +17,10 @@
     "test": "nx run-many -t test",
     "dev": "nx run gateway:dev",
     "bench:a": "tsx benchmarks/benchmark-a-overhead.ts",
+    "bench:b": "tsx benchmarks/benchmark-b-cost-quality.ts",
     "bench:c": "tsx benchmarks/benchmark-c-resilience.ts",
+    "bench:d": "tsx benchmarks/benchmark-d-hybrid-local-cloud.ts",
+    "bench:e": "tsx benchmarks/benchmark-e-routing-intelligence.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

@@ -11,6 +11,10 @@ import type {
   RoutingStrategy,
   SoftPreferencePolicy,
 } from '@arbitergate/contracts';
+import {
+  DeterministicTaskClassifier,
+  type TaskClassifierPort,
+} from '../classification/task-classifier.js';
 import type { PolicyEngine } from '../policies/policy-engine.js';
 import type {
   EvaluationProfilePort,
@@ -30,6 +34,7 @@ export interface RoutingEngineOptions {
   policyEngine: PolicyEngine;
   healthPort?: ModelHealthPort;
   evaluationProfilePort?: EvaluationProfilePort;
+  taskClassifier?: TaskClassifierPort;
   clock?: RoutingClock;
   idGenerator?: IdGenerator;
 }
@@ -318,6 +323,7 @@ export class RoutingEngine {
   private readonly policyEngine: PolicyEngine;
   private readonly healthPort?: ModelHealthPort;
   private readonly evaluationProfilePort?: EvaluationProfilePort;
+  private readonly taskClassifier: TaskClassifierPort;
   private readonly clock: RoutingClock;
   private readonly idGenerator: IdGenerator;
 
@@ -326,6 +332,7 @@ export class RoutingEngine {
     this.policyEngine = options.policyEngine;
     this.healthPort = options.healthPort;
     this.evaluationProfilePort = options.evaluationProfilePort;
+    this.taskClassifier = options.taskClassifier ?? new DeterministicTaskClassifier();
     this.clock = options.clock ?? DEFAULT_CLOCK;
     this.idGenerator = options.idGenerator ?? DEFAULT_ID_GENERATOR;
   }
@@ -335,10 +342,17 @@ export class RoutingEngine {
     const decisionId = this.idGenerator.nextDecisionId();
     const timestamp = this.clock.nowIso();
 
-    // Stage 1: Validate & Normalize Request
+    // Stage 1: Validate, Normalize & Classify Request
     const normalized = normalizeInferenceRequest(rawRequest, context);
+    const taskClassification = this.taskClassifier.classify(rawRequest, {
+      ...(normalized.taskCategory !== undefined
+        ? { explicitTaskCategory: normalized.taskCategory }
+        : {}),
+      clock: this.clock,
+    });
+    const effectiveTaskCategory = normalized.taskCategory ?? taskClassification.category;
 
-    // Stage 2: Resolve Applicable Policies (strictly from trusted context — T-02)
+    // Stage 2: Resolve Applicable Policies (strictly from trusted context — T-02; never prompt-derived taskClassification)
     const evaluatedPolicies = this.policyEngine.evaluate({
       projectId: normalized.projectId,
       environment: normalized.environment,
@@ -515,7 +529,8 @@ export class RoutingEngine {
       requestId: normalized.requestId,
       timestamp,
       strategy,
-      ...(normalized.taskCategory !== undefined ? { taskCategory: normalized.taskCategory } : {}),
+      taskCategory: effectiveTaskCategory,
+      taskClassification,
       ...(normalized.sensitivity !== undefined ? { sensitivity: normalized.sensitivity } : {}),
       selected,
       fallbackOrder,
@@ -603,7 +618,7 @@ export class RoutingEngine {
 
     if (strategy === 'evaluation_driven') {
       const profile = this.evaluationProfilePort?.getProfile();
-      const taskCategory = normalized.taskCategory;
+      const taskCategory = effectiveTaskCategory;
       const evalPref = evaluatedPolicies.softPreferences.find(
         (p) => p.prefer.strategy === 'evaluation_driven'
       )?.prefer;
@@ -614,6 +629,7 @@ export class RoutingEngine {
       const evalQualified: Array<{
         candidate: CandidateEvaluation;
         passRate: number;
+        adjustedPassRate: number;
         avgScore: number;
       }> = [];
 
@@ -641,9 +657,13 @@ export class RoutingEngine {
             });
             continue;
           }
+          const confidenceWeight = Math.min(1, metric.sampleSize / Math.max(minSampleSize * 2, 10));
+          const adjustedPassRate =
+            minPassRate + (metric.passRate - minPassRate) * confidenceWeight;
           evalQualified.push({
             candidate,
             passRate: metric.passRate,
+            adjustedPassRate,
             avgScore: metric.avgScore,
           });
         }
@@ -662,16 +682,17 @@ export class RoutingEngine {
           .map((q) => {
             let objectiveScore: number;
             if (optimizeFor === 'quality') {
-              objectiveScore = q.avgScore * 0.6 + q.passRate * 0.4;
+              objectiveScore = q.avgScore * 0.6 + q.adjustedPassRate * 0.4;
             } else if (optimizeFor === 'latency') {
               objectiveScore =
-                (1 - q.candidate.p95LatencyMs / (maxLatency * 1.01)) * 0.7 + q.passRate * 0.3;
+                (1 - q.candidate.p95LatencyMs / (maxLatency * 1.01)) * 0.7 +
+                q.adjustedPassRate * 0.3;
             } else if (optimizeFor === 'balanced') {
               const costScore = 1 - q.candidate.estimatedCostUsd / (maxCost * 1.01);
               objectiveScore = q.avgScore * 0.5 + costScore * 0.5;
             } else {
               const costScore = 1 - q.candidate.estimatedCostUsd / (maxCost * 1.01);
-              objectiveScore = costScore * 0.75 + q.passRate * 0.25;
+              objectiveScore = costScore * 0.75 + q.adjustedPassRate * 0.25;
             }
             return {
               candidate: q.candidate,
@@ -692,7 +713,7 @@ export class RoutingEngine {
           secondary,
           healthySurvivors,
           evaluatedPolicies.softPreferences,
-          normalized
+          { ...normalized, taskCategory: effectiveTaskCategory }
         );
       }
     } else {
@@ -700,7 +721,7 @@ export class RoutingEngine {
         strategy,
         healthySurvivors,
         evaluatedPolicies.softPreferences,
-        normalized
+        { ...normalized, taskCategory: effectiveTaskCategory }
       );
     }
 

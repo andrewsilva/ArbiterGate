@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Phase 5 — Hybrid Intelligence & Benchmarks B/D/E:**
+  - Added `DeterministicTaskClassifier` (`@arbitergate/core`) with zero-cost sub-millisecond task & complexity classification (`97.5%` Macro-F1, `0.011 ms` P50) wired into `RoutingEngine` for auto-classified `evaluation_driven` routing while preserving Threat Model T-02 prompt-injection isolation (`PolicyEngine` continues receiving strictly trusted context).
+  - Added verifiable **Safe Model Escalation** (`executeWithSafeEscalation`, ADR-0005): buffered-only deterministic triggers (`invalid_json`, `schema_mismatch`, `invalid_tool_call`, `length_truncation`, `empty_response`) bounded by `maxHops`, remaining deadline, atomic budget reservation, and strictly policy-compliant fallback candidates (`0` cloud escalations under `sensitivity=restricted`).
+  - Added experimental project-scoped exact/semantic response cache (`InMemoryResponseCache`, opt-in via `RESPONSE_CACHE_ENABLED=true`) with strict tenant/model/policy partitioning, confidential/restricted bypass, LRU+TTL eviction, and measured false-hit rate.
+  - Added dashboard-ready project-scoped Control Plane read endpoints (`GET /v1/policies`, `GET /v1/gateway/overview`) and optional `ARBITERGATE_PROJECT_BUDGETS_JSON` env configuration.
+  - Added reproducible Benchmarks B, D, and E (`pnpm bench:b`, `pnpm bench:d`, `pnpm bench:e`) and published measured reports in `benchmarks/reports/`.
 - **Phase 4 — Observability, EvalLoom Integration & MVP `v0.1.0` Benchmarks:**
   - Added OpenTelemetry (`@opentelemetry/api` + `@opentelemetry/sdk-trace` + OTLP HTTP exporter) instrumentation in `@arbitergate/gateway` separating `arbitergate.gateway_overhead_ms`, `arbitergate.upstream_latency_ms`, and streaming `arbitergate.ttft_ms` (`gen_ai.stream.first_token`) alongside `gen_ai.*` and `arbitergate.routing.*` attributes.
   - Added optional fail-open `@arbitergate/evalloom` (`integrations/evalloom`, `scope:integration`) with bounded-queue batch span export, edge secret/PII redaction, and `EvalLoomProfileLoader` supporting both standalone JSON files and EvalLoom HTTP sync with graceful stale-cache fallback.
