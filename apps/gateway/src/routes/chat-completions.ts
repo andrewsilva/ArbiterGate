@@ -15,13 +15,19 @@ import type {
   TelemetrySinkPort,
 } from '@arbitergate/core';
 import { ProviderError, redactSecrets } from '@arbitergate/providers';
+import { SpanStatusCode, type Tracer } from '@opentelemetry/api';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { ModelCatalog } from '../services/model-catalog.js';
+import { attachRoutingTraceAttributes, startInferenceSpans } from '../telemetry/otel.js';
 
 const RoutingErrorResponseSchema = OpenAIErrorResponseSchema.extend({
   x_arbiter: RoutingDecisionTraceSchema.optional(),
 });
+
+function roundMs(value: number): number {
+  return Math.round(Math.max(0, value) * 100) / 100;
+}
 
 function formatSseErrorEvent(err: unknown): string {
   let payload: OpenAIErrorResponse;
@@ -61,6 +67,7 @@ export interface ChatCompletionsRouteOptions {
   rateLimiter: RateLimiterPort;
   budgetStore: BudgetStorePort;
   executor: ResilientExecutor;
+  tracer: Tracer;
   telemetrySink?: TelemetrySinkPort;
 }
 
@@ -100,6 +107,13 @@ export function registerChatCompletionsRoutes(
       const projectId = request.authContext?.projectId ?? 'default';
       const keyId = request.authContext?.keyId ?? 'anonymous';
 
+      const spans = startInferenceSpans(options.tracer, {
+        requestId: request.id,
+        projectId,
+        requestedModel: body.model,
+        stream: body.stream === true,
+      });
+
       // Per-project/key rate limit (Threat Model §3 & T-07)
       const rateCheck = await options.rateLimiter.checkAndConsume({
         key: `${projectId}:${keyId}`,
@@ -111,6 +125,7 @@ export function registerChatCompletionsRoutes(
         if (rateCheck.retryAfterMs !== undefined) {
           reply.header('retry-after', String(Math.ceil(rateCheck.retryAfterMs / 1000)));
         }
+        spans.endRootError('rate_limit_exceeded', 'Rate limit exceeded', roundMs(performance.now() - startNs));
         return reply.status(429).send({
           error: {
             message: 'Rate limit exceeded for this API key.',
@@ -129,6 +144,7 @@ export function registerChatCompletionsRoutes(
         'x-arbiter-explain': request.headers['x-arbiter-explain'],
       });
       if (!parsedHeaders.success) {
+        spans.endRootError('invalid_header', 'Invalid x-arbiter-* header', roundMs(performance.now() - startNs));
         return reply.status(400).send({
           error: {
             message: `Invalid x-arbiter-* header value: ${parsedHeaders.error.issues[0]?.message ?? 'validation failed'}`,
@@ -164,23 +180,30 @@ export function registerChatCompletionsRoutes(
         explain,
       });
 
+      attachRoutingTraceAttributes(spans.rootSpan, decision.trace);
+
       reply.header('x-request-id', request.id);
       reply.header('x-arbiter-decision-id', decision.trace.decisionId);
       reply.header('x-arbiter-strategy', decision.trace.strategy);
 
       if (!decision.ok) {
+        const overheadMs = roundMs(performance.now() - startNs);
         const errorType =
           decision.httpStatus === 503
             ? 'service_unavailable_error'
             : decision.httpStatus === 422
               ? 'policy_violation_error'
               : 'invalid_request_error';
+        spans.endRootError(decision.errorCode, decision.errorMessage, overheadMs);
         emitTelemetryFailOpen(options.telemetrySink, {
           requestId: request.id,
           projectId,
           trace: decision.trace,
           status: 'error',
-          totalLatencyMs: Math.round((performance.now() - startNs) * 100) / 100,
+          totalLatencyMs: overheadMs,
+          gatewayOverheadMs: overheadMs,
+          upstreamLatencyMs: 0,
+          stream: body.stream === true,
           errorCode: decision.errorCode,
         });
         return reply.status(decision.httpStatus).send({
@@ -203,12 +226,17 @@ export function registerChatCompletionsRoutes(
         estimatedCostUsd,
       });
       if (!reservation.allowed) {
+        const overheadMs = roundMs(performance.now() - startNs);
+        spans.endRootError('budget_exceeded', `Project "${projectId}" budget limit exceeded`, overheadMs);
         emitTelemetryFailOpen(options.telemetrySink, {
           requestId: request.id,
           projectId,
           trace: decision.trace,
           status: 'error',
-          totalLatencyMs: Math.round((performance.now() - startNs) * 100) / 100,
+          totalLatencyMs: overheadMs,
+          gatewayOverheadMs: overheadMs,
+          upstreamLatencyMs: 0,
+          stream: body.stream === true,
           errorCode: 'budget_exceeded',
         });
         return reply.status(402).send({
@@ -233,9 +261,14 @@ export function registerChatCompletionsRoutes(
       };
       reply.raw.once('close', onClientClose);
 
-      const preUpstreamMs = Math.round((performance.now() - startNs) * 100) / 100;
+      const upstreamStartNs = performance.now();
+      const gatewayOverheadMs = roundMs(upstreamStartNs - startNs);
 
       if (!body.stream) {
+        const upstreamSpan = spans.startUpstreamSpan(
+          decision.selectedModel.id,
+          decision.selectedModel.provider
+        );
         try {
           const exec = await options.executor.executeBuffered(
             candidates,
@@ -262,6 +295,21 @@ export function registerChatCompletionsRoutes(
             abortController.signal
           );
 
+          const upstreamLatencyMs = roundMs(performance.now() - upstreamStartNs);
+          upstreamSpan.setAttributes({
+            'gen_ai.system': exec.executedModel.provider,
+            'gen_ai.response.model': exec.executedModel.id,
+            'arbitergate.upstream_latency_ms': upstreamLatencyMs,
+            ...(exec.result.usage
+              ? {
+                  'gen_ai.usage.input_tokens': exec.result.usage.prompt_tokens,
+                  'gen_ai.usage.output_tokens': exec.result.usage.completion_tokens,
+                }
+              : {}),
+          });
+          upstreamSpan.setStatus({ code: SpanStatusCode.OK });
+          upstreamSpan.end();
+
           const actualCostUsd = exec.result.usage
             ? catalog
                 .getRegistry()
@@ -284,14 +332,34 @@ export function registerChatCompletionsRoutes(
           reply.header('x-arbiter-model', exec.executedModel.id);
           reply.header('x-arbiter-attempts', String(exec.attempts.length));
           reply.header('x-arbiter-fallback-used', String(exec.fallbackUsed));
-          reply.header('x-arbiter-overhead-ms', String(preUpstreamMs));
+          reply.header('x-arbiter-overhead-ms', String(gatewayOverheadMs));
+          reply.header('x-arbiter-upstream-ms', String(upstreamLatencyMs));
+
+          spans.endRootOk({
+            gatewayOverheadMs,
+            upstreamLatencyMs,
+            executedModelId: exec.executedModel.id,
+            executedProvider: exec.executedModel.provider,
+            attempts: exec.attempts.length,
+            fallbackUsed: exec.fallbackUsed,
+            promptTokens: exec.result.usage?.prompt_tokens,
+            completionTokens: exec.result.usage?.completion_tokens,
+            costUsd: actualCostUsd,
+          });
 
           emitTelemetryFailOpen(options.telemetrySink, {
             requestId: request.id,
             projectId,
             trace: decision.trace,
             status: 'ok',
-            totalLatencyMs: Math.round((performance.now() - startNs) * 100) / 100,
+            totalLatencyMs: roundMs(performance.now() - startNs),
+            gatewayOverheadMs,
+            upstreamLatencyMs,
+            executedModelId: exec.executedModel.id,
+            executedProvider: exec.executedModel.provider,
+            attempts: exec.attempts.length,
+            fallbackUsed: exec.fallbackUsed,
+            stream: false,
             promptTokens: exec.result.usage?.prompt_tokens,
             completionTokens: exec.result.usage?.completion_tokens,
             estimatedCostUsd: actualCostUsd,
@@ -301,6 +369,12 @@ export function registerChatCompletionsRoutes(
             explain ? { ...exec.result, x_arbiter: decision.trace } : exec.result
           );
         } catch (err) {
+          const code = err instanceof ProviderError ? err.code : 'execution_failed';
+          const msg = err instanceof Error ? redactSecrets(err.message) : 'Execution failed';
+          upstreamSpan.setStatus({ code: SpanStatusCode.ERROR, message: msg });
+          upstreamSpan.end();
+          spans.endRootError(code, msg, gatewayOverheadMs);
+
           if (reservation.reservationId) {
             await options.budgetStore
               .release({ projectId, reservationId: reservation.reservationId })
@@ -311,8 +385,11 @@ export function registerChatCompletionsRoutes(
             projectId,
             trace: decision.trace,
             status: 'error',
-            totalLatencyMs: Math.round((performance.now() - startNs) * 100) / 100,
-            errorCode: err instanceof ProviderError ? err.code : 'execution_failed',
+            totalLatencyMs: roundMs(performance.now() - startNs),
+            gatewayOverheadMs,
+            upstreamLatencyMs: roundMs(performance.now() - upstreamStartNs),
+            stream: false,
+            errorCode: code,
           });
           throw err;
         } finally {
@@ -322,7 +399,10 @@ export function registerChatCompletionsRoutes(
 
       // Streaming mode (ADR-0004 & Threat Model T-08):
       // Pre-first-chunk retries/fallbacks run ONLY inside openStreamPreFirstChunk on policy-safe candidates.
-      // Once the first chunk is ready and headers are flushed, NO fallback or retry is permitted.
+      const upstreamSpan = spans.startUpstreamSpan(
+        decision.selectedModel.id,
+        decision.selectedModel.provider
+      );
       let streamExec;
       try {
         streamExec = await options.executor.openStreamPreFirstChunk<ChatCompletionChunk>(
@@ -351,6 +431,12 @@ export function registerChatCompletionsRoutes(
         );
       } catch (err) {
         reply.raw.off('close', onClientClose);
+        const code = err instanceof ProviderError ? err.code : 'stream_start_failed';
+        const msg = err instanceof Error ? redactSecrets(err.message) : 'Stream start failed';
+        upstreamSpan.setStatus({ code: SpanStatusCode.ERROR, message: msg });
+        upstreamSpan.end();
+        spans.endRootError(code, msg, gatewayOverheadMs);
+
         if (reservation.reservationId) {
           await options.budgetStore
             .release({ projectId, reservationId: reservation.reservationId })
@@ -361,11 +447,17 @@ export function registerChatCompletionsRoutes(
           projectId,
           trace: decision.trace,
           status: 'error',
-          totalLatencyMs: Math.round((performance.now() - startNs) * 100) / 100,
-          errorCode: err instanceof ProviderError ? err.code : 'stream_start_failed',
+          totalLatencyMs: roundMs(performance.now() - startNs),
+          gatewayOverheadMs,
+          upstreamLatencyMs: roundMs(performance.now() - upstreamStartNs),
+          stream: true,
+          errorCode: code,
         });
         throw err;
       }
+
+      const ttftMs = roundMs(performance.now() - upstreamStartNs);
+      upstreamSpan.addEvent('gen_ai.stream.first_token', { 'arbitergate.ttft_ms': ttftMs });
 
       reply.hijack();
       reply.raw.writeHead(200, {
@@ -380,7 +472,8 @@ export function registerChatCompletionsRoutes(
         'x-arbiter-model': streamExec.executedModel.id,
         'x-arbiter-attempts': String(streamExec.attempts.length),
         'x-arbiter-fallback-used': String(streamExec.fallbackUsed),
-        'x-arbiter-overhead-ms': String(preUpstreamMs),
+        'x-arbiter-overhead-ms': String(gatewayOverheadMs),
+        'x-arbiter-ttft-ms': String(ttftMs),
         ...(explain ? { 'x-arbiter-decision-trace': JSON.stringify(decision.trace) } : {}),
       });
 
@@ -393,6 +486,8 @@ export function registerChatCompletionsRoutes(
       };
 
       let streamSucceeded = false;
+      let streamErrorCode: string | undefined;
+      let streamErrorMessage: string | undefined;
       let streamUsage: { prompt_tokens: number; completion_tokens: number } | undefined;
 
       try {
@@ -420,6 +515,8 @@ export function registerChatCompletionsRoutes(
           streamSucceeded = true;
         }
       } catch (err) {
+        streamErrorCode = err instanceof ProviderError ? err.code : 'stream_error';
+        streamErrorMessage = err instanceof Error ? redactSecrets(err.message) : 'Stream error';
         if (!abortController.signal.aborted && !reply.raw.destroyed && !reply.raw.writableEnded) {
           reply.raw.write(formatSseErrorEvent(err));
         }
@@ -432,16 +529,52 @@ export function registerChatCompletionsRoutes(
         if (!reply.raw.destroyed && !reply.raw.writableEnded) {
           reply.raw.end();
         }
+
+        const upstreamLatencyMs = roundMs(performance.now() - upstreamStartNs);
+        const finalCost = streamUsage
+          ? catalog
+              .getRegistry()
+              .estimateCost(
+                streamExec.executedModel,
+                streamUsage.prompt_tokens,
+                streamUsage.completion_tokens
+              ).estimatedCostUsd
+          : estimatedCostUsd;
+
+        upstreamSpan.setAttributes({
+          'gen_ai.system': streamExec.executedModel.provider,
+          'gen_ai.response.model': streamExec.executedModel.id,
+          'arbitergate.upstream_latency_ms': upstreamLatencyMs,
+          'arbitergate.ttft_ms': ttftMs,
+        });
+        if (streamSucceeded) {
+          upstreamSpan.setStatus({ code: SpanStatusCode.OK });
+          spans.endRootOk({
+            gatewayOverheadMs,
+            upstreamLatencyMs,
+            ttftMs,
+            executedModelId: streamExec.executedModel.id,
+            executedProvider: streamExec.executedModel.provider,
+            attempts: streamExec.attempts.length,
+            fallbackUsed: streamExec.fallbackUsed,
+            promptTokens: streamUsage?.prompt_tokens,
+            completionTokens: streamUsage?.completion_tokens,
+            costUsd: finalCost,
+          });
+        } else {
+          upstreamSpan.setStatus({
+            code: SpanStatusCode.ERROR,
+            message: streamErrorMessage ?? 'Stream did not complete',
+          });
+          spans.endRootError(
+            streamErrorCode ?? 'stream_aborted',
+            streamErrorMessage ?? 'Stream aborted',
+            gatewayOverheadMs
+          );
+        }
+        upstreamSpan.end();
+
         if (reservation.reservationId) {
-          const finalCost = streamUsage
-            ? catalog
-                .getRegistry()
-                .estimateCost(
-                  streamExec.executedModel,
-                  streamUsage.prompt_tokens,
-                  streamUsage.completion_tokens
-                ).estimatedCostUsd
-            : estimatedCostUsd;
           if (streamSucceeded) {
             await options.budgetStore
               .settle({
@@ -461,9 +594,19 @@ export function registerChatCompletionsRoutes(
           projectId,
           trace: decision.trace,
           status: streamSucceeded ? 'ok' : 'error',
-          totalLatencyMs: Math.round((performance.now() - startNs) * 100) / 100,
+          totalLatencyMs: roundMs(performance.now() - startNs),
+          gatewayOverheadMs,
+          upstreamLatencyMs,
+          ttftMs,
+          executedModelId: streamExec.executedModel.id,
+          executedProvider: streamExec.executedModel.provider,
+          attempts: streamExec.attempts.length,
+          fallbackUsed: streamExec.fallbackUsed,
+          stream: true,
           promptTokens: streamUsage?.prompt_tokens,
           completionTokens: streamUsage?.completion_tokens,
+          estimatedCostUsd: finalCost,
+          ...(streamErrorCode ? { errorCode: streamErrorCode } : {}),
         });
       }
       return;

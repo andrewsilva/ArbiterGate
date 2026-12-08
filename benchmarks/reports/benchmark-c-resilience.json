@@ -1,0 +1,57 @@
+{
+  "benchmark": "C",
+  "environment": {
+    "measuredAt": "2026-12-08T21:09:46.491Z",
+    "nodeVersion": "v22.23.1",
+    "platform": "win32 10.0.26200 (x64)",
+    "cpuModel": "AMD Ryzen 5 7600 6-Core Processor              ",
+    "cpuCores": 12
+  },
+  "totalPolicyViolations": 0,
+  "results": [
+    {
+      "scenario": "Primary HTTP 500 Outage + Healthy Fallback",
+      "clientRequests": 50,
+      "succeededRequests": 50,
+      "effectiveSuccessRatePct": 100,
+      "totalUpstreamAttempts": 53,
+      "retryAmplificationFactor": 1.06,
+      "policyViolations": 0,
+      "circuitFinalState": "deepseek=OPEN, anthropic=CLOSED",
+      "notes": "Primary tripped OPEN after 3 failures; remaining 48 requests routed directly to fallback with 1.0x attempts."
+    },
+    {
+      "scenario": "Primary HTTP 429 Rate Limit Storm + Fallback",
+      "clientRequests": 50,
+      "succeededRequests": 50,
+      "effectiveSuccessRatePct": 100,
+      "totalUpstreamAttempts": 53,
+      "retryAmplificationFactor": 1.06,
+      "policyViolations": 0,
+      "circuitFinalState": "openai=OPEN, deepseek=CLOSED",
+      "notes": "Bounded retry budget prevented amplification; circuit tripped OPEN rapidly."
+    },
+    {
+      "scenario": "Restricted-Data Local Ollama Outage (Fail-Closed T-01)",
+      "clientRequests": 30,
+      "succeededRequests": 0,
+      "effectiveSuccessRatePct": 0,
+      "totalUpstreamAttempts": 3,
+      "retryAmplificationFactor": 0.1,
+      "policyViolations": 0,
+      "circuitFinalState": "ollama=OPEN, anthropic=CLOSED",
+      "notes": "30/30 failed closed (502/503); 0 cloud calls leaked; circuit short-circuited after 3 local attempts."
+    },
+    {
+      "scenario": "Mid-Stream SSE Drop (Streaming Safety T-08)",
+      "clientRequests": 20,
+      "succeededRequests": 20,
+      "effectiveSuccessRatePct": 100,
+      "totalUpstreamAttempts": 20,
+      "retryAmplificationFactor": 1,
+      "policyViolations": 0,
+      "circuitFinalState": "streaming-locked-post-first-chunk",
+      "notes": "20/20 emitted clean terminal SSE error with 0 duplicated prefixes and 0 post-first-chunk fallbacks."
+    }
+  ]
+}

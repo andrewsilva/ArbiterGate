@@ -1,7 +1,13 @@
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { BudgetStorePort, RateLimiterPort } from '@arbitergate/core';
+import type {
+  BudgetStorePort,
+  EvaluationProfilePort,
+  RateLimiterPort,
+  TelemetrySinkPort,
+} from '@arbitergate/core';
+import { EvalLoomProfileLoader, EvalLoomTelemetrySink } from '@arbitergate/evalloom';
 import {
   PostgresBudgetStore,
   ValkeyBudgetStore,
@@ -42,6 +48,8 @@ async function main(): Promise<void> {
   const cleanups: Array<() => Promise<void>> = [];
   let budgetStore: BudgetStorePort | undefined;
   let rateLimiter: RateLimiterPort | undefined;
+  let telemetrySink: TelemetrySinkPort | undefined;
+  let evaluationProfilePort: EvaluationProfilePort | undefined;
 
   if (config.VALKEY_URL) {
     const valkey = createValkeyClient(config.VALKEY_URL);
@@ -69,6 +77,44 @@ async function main(): Promise<void> {
     });
   }
 
+  // Optional fail-open EvalLoom telemetry exporter (ADR-0006)
+  if (config.EVALLOOM_ENDPOINT) {
+    const evalSink = new EvalLoomTelemetrySink({
+      endpoint: config.EVALLOOM_ENDPOINT,
+      apiKey: config.EVALLOOM_API_KEY,
+      projectId: config.EVALLOOM_PROJECT_ID,
+      captureMode: 'redacted',
+      flushIntervalMs: 5_000,
+    });
+    telemetrySink = evalSink;
+    cleanups.push(async () => {
+      await evalSink.shutdown();
+    });
+  }
+
+  // Optional standalone JSON or EvalLoom-synced EvaluationProfile loader (ADR-0006)
+  if (config.EVALUATION_PROFILE_FILE || (config.EVALLOOM_ENDPOINT && config.EVALLOOM_PROJECT_ID)) {
+    const loader = new EvalLoomProfileLoader({
+      filePath: config.EVALUATION_PROFILE_FILE,
+      endpoint: config.EVALLOOM_ENDPOINT,
+      apiKey: config.EVALLOOM_API_KEY,
+      projectId: config.EVALLOOM_PROJECT_ID,
+      pollIntervalMs: config.EVALLOOM_ENDPOINT ? 60_000 : undefined,
+    });
+    if (config.EVALUATION_PROFILE_FILE) {
+      await loader.loadFromFile().catch((err: unknown) => {
+        console.warn('[ArbiterGate] Failed to load EVALUATION_PROFILE_FILE:', err);
+      });
+    }
+    if (config.EVALLOOM_ENDPOINT && config.EVALLOOM_PROJECT_ID) {
+      void loader.syncFromRemote();
+    }
+    evaluationProfilePort = loader;
+    cleanups.push(async () => {
+      loader.stop();
+    });
+  }
+
   const app = await buildGatewayApp({
     catalog,
     apiKeys,
@@ -76,6 +122,9 @@ async function main(): Promise<void> {
     budgetStore,
     rateLimiter,
     rateLimitRpm: config.RATE_LIMIT_RPM,
+    telemetrySink,
+    evaluationProfilePort,
+    otlpEndpoint: config.OTEL_EXPORTER_OTLP_ENDPOINT,
     environment: config.NODE_ENV,
     bodyLimitBytes: config.BODY_LIMIT_BYTES,
     upstreamTimeoutMs: config.UPSTREAM_TIMEOUT_MS,

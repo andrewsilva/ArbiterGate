@@ -11,7 +11,8 @@ This document tracks the phased delivery of **ArbiterGate** from Phase 0 through
   - **Phase 1 (Monorepo Bootstrap & Gateway Foundation — OpenAI-Compatible API, Cloud + Ollama Providers, SSE Streaming)**
   - **Phase 2 (Intelligent Routing & Policy Engine — `@arbitergate/core`, 9-Stage Deterministic Router, `POST /v1/routing/simulate`)**
   - **Phase 3 (Resilience, Budgets & Security Hardening — Circuit Breaker, Policy-Safe Fallback, `@arbitergate/persistence`, Threat Model T-01..T-10 Suite)**
-- **Next Up:** **Phase 4 (Observability, EvalLoom Integration & MVP `v0.1.0` Benchmarks — OpenTelemetry, `integrations/evalloom`, Examples, Benchmarks A & C)**
+  - **Phase 4 (Observability, EvalLoom Integration & MVP `v0.1.0` Benchmarks — OpenTelemetry, `integrations/evalloom`, Examples, Measured Benchmarks A & C)**
+- **Next Up:** **Phase 5 (Hybrid Intelligence Post-v0.1 — Task Complexity Classifier, Closed-Loop Eval Routing, Safe Model Escalation, Benchmarks B/D/E)**
 
 ---
 
@@ -43,12 +44,12 @@ This document tracks the phased delivery of **ArbiterGate** from Phase 0 through
 - [x] Security test suite covering Threat Model T-01 through T-10 (SSRF, concurrent budget TOCTOU race, cross-project isolation, secret redaction in logs/errors, mid-stream failure safety).
 - **Acceptance Criteria:** 20 concurrent HTTP requests against a 5-request budget execute strictly `5` requests (`15` rejected with `402`); fault-injection suite proves `0` policy violations under outage and bounded retry amplification (54 passing tests across 5 workspace packages).
 
-### Phase 4 — Observability, EvalLoom Integration & MVP `v0.1.0` Benchmarks
-- [ ] OpenTelemetry instrumentation separating gateway overhead from upstream inference latency and TTFT.
-- [ ] Optional fail-open `integrations/evalloom` exporter (`@evalloom/sdk`) + `EvaluationProfile` loader.
-- [ ] Executable examples (`examples/basic-client`, `examples/hybrid-routing`, `examples/evalloom-closed-loop`).
-- [ ] Reproducible **Benchmark A (Gateway Overhead)** and **Benchmark C (Resilience)** scripts & measured reports.
-- **Acceptance Criteria:** All MVP v0.1.0 checklist items green in CI; gateway P99 overhead measured and published honestly; EvalLoom outage causes `0` failed inference calls.
+### Phase 4 — Observability, EvalLoom Integration & MVP `v0.1.0` Benchmarks — Done
+- [x] OpenTelemetry instrumentation separating gateway overhead (`arbitergate.gateway_overhead_ms`) from upstream inference latency (`arbitergate.upstream_latency_ms`) and streaming TTFT (`arbitergate.ttft_ms`, `gen_ai.stream.first_token`).
+- [x] Optional fail-open `integrations/evalloom` (`@arbitergate/evalloom`) bounded-queue telemetry exporter + standalone/HTTP-synced `EvaluationProfile` loader with stale-cache fallback.
+- [x] Executable examples (`examples/basic-client`, `examples/hybrid-routing`, `examples/evalloom-closed-loop`).
+- [x] Reproducible **Benchmark A (Gateway Overhead)** (`pnpm bench:a`) and **Benchmark C (Resilience)** (`pnpm bench:c`) scripts & real measured reports in `benchmarks/reports/`.
+- **Acceptance Criteria:** All MVP `v0.1.0` checks green across 6 workspace packages; gateway internal overhead measured (`0.14–0.24 ms` P99 buffered, `0.09–1.06 ms` P99 SSE) and published honestly alongside limitations; Benchmark C proves `0` policy violations and `1.06x` bounded retry amplification; EvalLoom outage causes `0` failed inference calls.
 
 ### Phase 5 — Hybrid Intelligence (Post-v0.1)
 - [ ] Deterministic + lightweight task complexity classification (`classification`, `extraction`, `coding`, `reasoning`, `tool_calling`, etc.).

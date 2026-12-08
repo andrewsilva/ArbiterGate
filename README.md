@@ -1,7 +1,7 @@
 # ArbiterGate
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Status](https://img.shields.io/badge/Status-Phase_3_Resilience_%26_Security-10b981.svg)](docs/EVOLUTION.md)
+[![Status](https://img.shields.io/badge/Status-MVP_v0.1.0_Ready-10b981.svg)](docs/EVOLUTION.md)
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.0_strict-3178c6.svg)](docs/adr/0003-technology-stack-and-dependency-policy.md)
 
 **Intelligent, policy-driven, explainable LLM routing infrastructure for local and cloud AI models.**
@@ -14,7 +14,7 @@ Rather than acting as a blind API proxy, ArbiterGate acts as a deterministic **i
 2. **Closed-Loop Evaluation-Driven Routing:** Optionally integrates with [EvalLoom](https://github.com/andrewsilva/EvalLoom) so real measured task-category quality, latency, and cost profiles guide live routing decisions while exporting fail-open OpenTelemetry-aligned execution traces back for regression testing.
 3. **Local-First Hybrid Governance & Safe Escalation:** Enforces hard privacy, capability, latency, and budget constraints before optimization, with policy-safe fallbacks, circuit breakers, and verifiable deterministic model escalation.
 
-> **Current Stage:** **Phase 3 (Resilience, Budgets & Security Hardening)** complete. Follow incremental implementation milestones in [docs/EVOLUTION.md](docs/EVOLUTION.md).
+> **Current Stage:** **MVP `v0.1.0` (Phases 0–4)** complete — OpenAI-compatible Gateway, Policy/Routing Engine, Resilience & Security Hardening, OpenTelemetry, Optional EvalLoom Integration, Examples & Measured Benchmarks A/C. Follow post-MVP milestones in [docs/EVOLUTION.md](docs/EVOLUTION.md).
 
 ---
 
@@ -32,6 +32,8 @@ pnpm dev
 - OpenAI-Compatible API: `GET /v1/models`, `POST /v1/chat/completions` (buffered & `stream: true` SSE, optional `x-arbiter-explain: true`)
 - Dry-Run Routing Simulator: `POST /v1/routing/simulate` (deterministic `RoutingDecisionTrace` without upstream inference)
 - Local infra (PostgreSQL 18 + Valkey 8): `docker compose up -d`
+- Executable examples: `pnpm exec tsx examples/hybrid-routing/index.ts`, `pnpm exec tsx examples/evalloom-closed-loop/index.ts`
+- Measured Benchmarks: `pnpm bench:a` ([Report A](benchmarks/reports/benchmark-a-overhead.md)), `pnpm bench:c` ([Report C](benchmarks/reports/benchmark-c-resilience.md))
 
 ---
 

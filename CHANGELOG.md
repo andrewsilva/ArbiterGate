@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Phase 4 — Observability, EvalLoom Integration & MVP `v0.1.0` Benchmarks:**
+  - Added OpenTelemetry (`@opentelemetry/api` + `@opentelemetry/sdk-trace` + OTLP HTTP exporter) instrumentation in `@arbitergate/gateway` separating `arbitergate.gateway_overhead_ms`, `arbitergate.upstream_latency_ms`, and streaming `arbitergate.ttft_ms` (`gen_ai.stream.first_token`) alongside `gen_ai.*` and `arbitergate.routing.*` attributes.
+  - Added optional fail-open `@arbitergate/evalloom` (`integrations/evalloom`, `scope:integration`) with bounded-queue batch span export, edge secret/PII redaction, and `EvalLoomProfileLoader` supporting both standalone JSON files and EvalLoom HTTP sync with graceful stale-cache fallback.
+  - Added executable examples (`examples/basic-client`, `examples/hybrid-routing`, `examples/evalloom-closed-loop`).
+  - Added reproducible Benchmark A (`pnpm bench:a`) and Benchmark C (`pnpm bench:c`) scripts and published measured reports in `benchmarks/reports/` (`0.14–0.24 ms` internal P99 gateway overhead; `1.06x` bounded retry amplification and `0` policy violations under outage).
 - **Phase 3 — Resilience, Budgets & Security Hardening (`@arbitergate/core`, `@arbitergate/persistence`):**
   - Added per-provider `ProviderCircuitBreaker` (`CLOSED` / `OPEN` / `HALF_OPEN`, rolling P95 latency tracking, `ModelHealthPort` adapter) and `ResilientExecutor` (bounded retries with exponential backoff + jitter, global request deadline propagation, and strictly policy-safe pre-first-chunk fallback).
   - Added `@arbitergate/persistence` (`scope:persistence`) with PostgreSQL 18 Drizzle ORM schema & explicit SQL migration (`0001_initial_schema.sql` covering `projects`, `api_keys`, `models`, `policies`, `usage_records`, `routing_decisions`, `budgets`, `budget_reservations`), transactional `PostgresBudgetStore`, project-scoped `RoutingAuditRepository`, and Valkey 8 (`ioredis`) atomic Lua `ValkeyRateLimiter` & `ValkeyBudgetStore`.

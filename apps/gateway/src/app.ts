@@ -16,6 +16,7 @@ import {
   type TelemetrySinkPort,
 } from '@arbitergate/core';
 import { ProviderError, redactSecrets } from '@arbitergate/providers';
+import type { SpanExporter } from '@opentelemetry/sdk-trace';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
@@ -36,6 +37,7 @@ import {
   type AuthContext,
 } from './services/api-key-auth.js';
 import type { ModelCatalog } from './services/model-catalog.js';
+import { createGatewayTracer } from './telemetry/otel.js';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -56,6 +58,8 @@ export interface BuildGatewayAppOptions {
   rateLimiter?: RateLimiterPort;
   rateLimitRpm?: number;
   telemetrySink?: TelemetrySinkPort;
+  otlpEndpoint?: string;
+  otelSpanExporter?: SpanExporter;
   environment?: string;
   bodyLimitBytes?: number;
   upstreamTimeoutMs?: number;
@@ -77,6 +81,11 @@ export async function buildGatewayApp(options: BuildGatewayAppOptions): Promise<
   const executor = new ResilientExecutor(circuitBreaker, {
     globalDeadlineMs: upstreamTimeoutMs,
     ...options.retryOptions,
+  });
+  const tracerHandle = createGatewayTracer({
+    serviceVersion: version,
+    otlpEndpoint: options.otlpEndpoint,
+    customExporter: options.otelSpanExporter,
   });
 
   const routingEngine = new RoutingEngine({
@@ -233,10 +242,15 @@ export async function buildGatewayApp(options: BuildGatewayAppOptions): Promise<
     rateLimiter,
     budgetStore,
     executor,
+    tracer: tracerHandle.tracer,
     telemetrySink: options.telemetrySink,
   });
   registerRoutingSimulateRoutes(app, routingEngine, { environment });
   registerProjectBudgetRoutes(app, budgetStore);
+
+  app.addHook('onClose', async () => {
+    await tracerHandle.shutdown();
+  });
 
   return app;
 }

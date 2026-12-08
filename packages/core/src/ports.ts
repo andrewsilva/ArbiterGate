@@ -31,6 +31,14 @@ export interface TelemetryEvent {
   trace: RoutingDecisionTrace;
   status: 'ok' | 'error';
   totalLatencyMs: number;
+  gatewayOverheadMs?: number;
+  upstreamLatencyMs?: number;
+  ttftMs?: number;
+  executedModelId?: string;
+  executedProvider?: string;
+  attempts?: number;
+  fallbackUsed?: boolean;
+  stream?: boolean;
   promptTokens?: number;
   completionTokens?: number;
   estimatedCostUsd?: number;

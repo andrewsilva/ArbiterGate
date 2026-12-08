@@ -1,0 +1,221 @@
+{
+  "benchmark": "A",
+  "environment": {
+    "measuredAt": "2026-12-08T21:09:44.325Z",
+    "nodeVersion": "v22.23.1",
+    "platform": "win32 10.0.26200 (x64)",
+    "cpuModel": "AMD Ryzen 5 7600 6-Core Processor              ",
+    "cpuCores": 12,
+    "totalMemoryGb": 31.2,
+    "rssDeltaMb": 129.72,
+    "heapDeltaMb": 38.98
+  },
+  "results": [
+    {
+      "mode": "buffered",
+      "concurrency": 1,
+      "totalRequests": 200,
+      "direct": {
+        "sampleSize": 200,
+        "p50Ms": 15.502,
+        "p95Ms": 15.956,
+        "p99Ms": 16.129,
+        "meanMs": 14.309,
+        "rps": 69.9
+      },
+      "gateway": {
+        "sampleSize": 200,
+        "p50Ms": 31.045,
+        "p95Ms": 31.773,
+        "p99Ms": 32.585,
+        "meanMs": 29.036,
+        "rps": 34.4
+      },
+      "gatewayInternalOverhead": {
+        "p50Ms": 0.15,
+        "p95Ms": 0.21,
+        "p99Ms": 0.24
+      },
+      "e2eDeltaP50Ms": 15.543,
+      "e2eDeltaP95Ms": 15.817,
+      "e2eDeltaP99Ms": 16.456
+    },
+    {
+      "mode": "buffered",
+      "concurrency": 10,
+      "totalRequests": 400,
+      "direct": {
+        "sampleSize": 400,
+        "p50Ms": 3.596,
+        "p95Ms": 5.808,
+        "p99Ms": 6.838,
+        "meanMs": 3.714,
+        "rps": 2675.2
+      },
+      "gateway": {
+        "sampleSize": 400,
+        "p50Ms": 8.621,
+        "p95Ms": 12.239,
+        "p99Ms": 13.864,
+        "meanMs": 9.013,
+        "rps": 1103.2
+      },
+      "gatewayInternalOverhead": {
+        "p50Ms": 0.06,
+        "p95Ms": 0.1,
+        "p99Ms": 0.14
+      },
+      "e2eDeltaP50Ms": 5.025,
+      "e2eDeltaP95Ms": 6.431,
+      "e2eDeltaP99Ms": 7.026
+    },
+    {
+      "mode": "buffered",
+      "concurrency": 50,
+      "totalRequests": 500,
+      "direct": {
+        "sampleSize": 500,
+        "p50Ms": 15.516,
+        "p95Ms": 27.38,
+        "p99Ms": 29.209,
+        "meanMs": 17.639,
+        "rps": 2759
+      },
+      "gateway": {
+        "sampleSize": 500,
+        "p50Ms": 38.52,
+        "p95Ms": 50.538,
+        "p99Ms": 54.295,
+        "meanMs": 38.741,
+        "rps": 1276.9
+      },
+      "gatewayInternalOverhead": {
+        "p50Ms": 0.05,
+        "p95Ms": 0.09,
+        "p99Ms": 0.14
+      },
+      "e2eDeltaP50Ms": 23.004,
+      "e2eDeltaP95Ms": 23.158,
+      "e2eDeltaP99Ms": 25.086
+    },
+    {
+      "mode": "buffered",
+      "concurrency": 200,
+      "totalRequests": 600,
+      "direct": {
+        "sampleSize": 600,
+        "p50Ms": 45.326,
+        "p95Ms": 94.721,
+        "p99Ms": 103.427,
+        "meanMs": 54.284,
+        "rps": 3495.3
+      },
+      "gateway": {
+        "sampleSize": 600,
+        "p50Ms": 131.337,
+        "p95Ms": 192.855,
+        "p99Ms": 220.49,
+        "meanMs": 135.714,
+        "rps": 1420
+      },
+      "gatewayInternalOverhead": {
+        "p50Ms": 0.05,
+        "p95Ms": 0.09,
+        "p99Ms": 0.15
+      },
+      "e2eDeltaP50Ms": 86.011,
+      "e2eDeltaP95Ms": 98.134,
+      "e2eDeltaP99Ms": 117.063
+    },
+    {
+      "mode": "sse",
+      "concurrency": 1,
+      "totalRequests": 150,
+      "direct": {
+        "sampleSize": 150,
+        "p50Ms": 15.495,
+        "p95Ms": 16.004,
+        "p99Ms": 16.253,
+        "meanMs": 14.411,
+        "rps": 69.4
+      },
+      "gateway": {
+        "sampleSize": 150,
+        "p50Ms": 30.994,
+        "p95Ms": 32.599,
+        "p99Ms": 38.873,
+        "meanMs": 29.155,
+        "rps": 34.3
+      },
+      "gatewayInternalOverhead": {
+        "p50Ms": 0.15,
+        "p95Ms": 0.34,
+        "p99Ms": 1.06
+      },
+      "e2eDeltaP50Ms": 15.499,
+      "e2eDeltaP95Ms": 16.595,
+      "e2eDeltaP99Ms": 22.62,
+      "ttftDeltaP95Ms": 16.595
+    },
+    {
+      "mode": "sse",
+      "concurrency": 10,
+      "totalRequests": 300,
+      "direct": {
+        "sampleSize": 300,
+        "p50Ms": 1.645,
+        "p95Ms": 4.869,
+        "p99Ms": 16.331,
+        "meanMs": 2.317,
+        "rps": 4293
+      },
+      "gateway": {
+        "sampleSize": 300,
+        "p50Ms": 6.231,
+        "p95Ms": 9.356,
+        "p99Ms": 13,
+        "meanMs": 6.721,
+        "rps": 1478.4
+      },
+      "gatewayInternalOverhead": {
+        "p50Ms": 0.05,
+        "p95Ms": 0.07,
+        "p99Ms": 0.09
+      },
+      "e2eDeltaP50Ms": 4.586,
+      "e2eDeltaP95Ms": 4.487,
+      "e2eDeltaP99Ms": -3.331,
+      "ttftDeltaP95Ms": 4.487
+    },
+    {
+      "mode": "sse",
+      "concurrency": 50,
+      "totalRequests": 400,
+      "direct": {
+        "sampleSize": 400,
+        "p50Ms": 9.568,
+        "p95Ms": 21.311,
+        "p99Ms": 24.082,
+        "meanMs": 11.18,
+        "rps": 4350.2
+      },
+      "gateway": {
+        "sampleSize": 400,
+        "p50Ms": 32.051,
+        "p95Ms": 39.067,
+        "p99Ms": 39.965,
+        "meanMs": 32.288,
+        "rps": 1525.9
+      },
+      "gatewayInternalOverhead": {
+        "p50Ms": 0.04,
+        "p95Ms": 0.09,
+        "p99Ms": 0.13
+      },
+      "e2eDeltaP50Ms": 22.483,
+      "e2eDeltaP95Ms": 17.756,
+      "e2eDeltaP99Ms": 15.883,
+      "ttftDeltaP95Ms": 17.758
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "version": "evalloom-exp-2026-12-08",
+  "generatedAt": "2026-12-08T12:00:00.000Z",
+  "source": "evalloom:experiment:classification-v1",
+  "metrics": [
+    {
+      "modelId": "ollama/llama3.2",
+      "taskCategory": "classification",
+      "passRate": 0.78,
+      "avgScore": 0.8,
+      "p95LatencyMs": 280,
+      "avgCostPer1kTokensUsd": 0.00001,
+      "sampleSize": 50,
+      "measuredAt": "2026-12-08T12:00:00.000Z",
+      "source": "evalloom:experiment:classification-v1"
+    },
+    {
+      "modelId": "deepseek/deepseek-chat",
+      "taskCategory": "classification",
+      "passRate": 0.96,
+      "avgScore": 0.95,
+      "p95LatencyMs": 620,
+      "avgCostPer1kTokensUsd": 0.00055,
+      "sampleSize": 50,
+      "measuredAt": "2026-12-08T12:00:00.000Z",
+      "source": "evalloom:experiment:classification-v1"
+    },
+    {
+      "modelId": "anthropic/claude-sonnet-4-5",
+      "taskCategory": "classification",
+      "passRate": 0.98,
+      "avgScore": 0.97,
+      "p95LatencyMs": 1150,
+      "avgCostPer1kTokensUsd": 0.009,
+      "sampleSize": 50,
+      "measuredAt": "2026-12-08T12:00:00.000Z",
+      "source": "evalloom:experiment:classification-v1"
+    }
+  ]
+}
