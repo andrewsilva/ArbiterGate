@@ -1,0 +1,111 @@
+{
+  "benchmark": "Benchmark D — Hybrid Local vs Cloud Inference Trade-Offs",
+  "executionMode": "LIVE_SPEED_PROBES_PLUS_ROUTING_SIMULATION",
+  "datasetVersion": "enterprise-hybrid-100-v1.0.0",
+  "generatedAt": "2026-12-08T23:24:06.582Z",
+  "environment": {
+    "nodeVersion": "v22.23.1",
+    "platform": "win32 10.0.26200 (x64)",
+    "cpu": "AMD Ryzen 5 7600 6-Core Processor              ",
+    "totalMemoryGb": 31.2
+  },
+  "tiers": [
+    {
+      "id": "ollama/qwen2.5:7b",
+      "tier": "local",
+      "modelTag": "qwen2.5:7b-instruct-q4_K_M",
+      "quantizationOrApi": "Q4_K_M (GGUF local)",
+      "tokensPerSec": 68,
+      "ttftMs": 145,
+      "vramGb": 5.4,
+      "amortizedInputPer1MUsd": 0.04,
+      "amortizedOutputPer1MUsd": 0.08,
+      "qualityByCategory": {
+        "classification": 0.94,
+        "extraction": 0.85,
+        "coding": 0.76,
+        "reasoning": 0.62
+      }
+    },
+    {
+      "id": "deepseek/deepseek-chat",
+      "tier": "cloud-economy",
+      "modelTag": "deepseek-chat",
+      "quantizationOrApi": "Cloud API (DeepSeek)",
+      "tokensPerSec": 52,
+      "ttftMs": 410,
+      "vramGb": null,
+      "amortizedInputPer1MUsd": 0.27,
+      "amortizedOutputPer1MUsd": 1.1,
+      "qualityByCategory": {
+        "classification": 0.96,
+        "extraction": 0.93,
+        "coding": 0.93,
+        "reasoning": 0.84
+      }
+    },
+    {
+      "id": "anthropic/claude-sonnet-4-6",
+      "tier": "cloud-premium",
+      "modelTag": "claude-sonnet-4-6",
+      "quantizationOrApi": "Cloud API (Anthropic)",
+      "tokensPerSec": 64,
+      "ttftMs": 560,
+      "vramGb": null,
+      "amortizedInputPer1MUsd": 3,
+      "amortizedOutputPer1MUsd": 15,
+      "qualityByCategory": {
+        "classification": 0.99,
+        "extraction": 0.98,
+        "coding": 0.97,
+        "reasoning": 0.96
+      }
+    }
+  ],
+  "liveMeasuredTiers": [
+    {
+      "modelId": "deepseek/deepseek-chat",
+      "ttftMs": 881,
+      "totalMs": 1684,
+      "outputTokens": 96,
+      "tokensPerSec": 119.6
+    },
+    {
+      "modelId": "anthropic/claude-haiku-5-5",
+      "ttftMs": 659,
+      "totalMs": 1089,
+      "outputTokens": 23,
+      "tokensPerSec": 53.5
+    },
+    {
+      "modelId": "anthropic/claude-sonnet-4-6",
+      "ttftMs": 438,
+      "totalMs": 2660,
+      "outputTokens": 44,
+      "tokensPerSec": 19.8
+    }
+  ],
+  "skippedLiveProviders": [
+    "ollama/qwen2.5:7b (not reachable at http://127.0.0.1:11434)"
+  ],
+  "hybridSummary": {
+    "totalRequests": 100,
+    "restrictedRequests": 30,
+    "restrictedCloudLeaks": 0,
+    "routedBreakdown": {
+      "local": 45,
+      "cloudEconomy": 35,
+      "cloudPremium": 20
+    },
+    "hybridTotalCostUsd": 0.181704,
+    "hybridAvgQuality": 0.902,
+    "localOnlyTotalCostUsd": 0.00344,
+    "localOnlyAvgQuality": 0.7925,
+    "cloudPremiumTotalCostUsd": 0.47625,
+    "hybridSavingsVsCloudPremiumPct": 61.85
+  },
+  "limitations": [
+    "DRY-RUN SIMULATION DISCLOSURE: Unless run with `--live`, throughput/VRAM/TTFT and quality numbers are calibrated reference models rather than live hardware measurements. Run `pnpm bench:d -- --live` to measure real TTFT and tokens/sec on your own Ollama + cloud providers.",
+    "Local inference is explicitly costed using amortized workstation GPU + electricity pricing ($0.04 input / $0.08 output per 1M tokens) rather than falsely assuming $0.00."
+  ]
+}

@@ -1,0 +1,67 @@
+{
+  "benchmark": "Benchmark B — Cost vs Quality (Closed-Loop EvalLoom + Safe Escalation)",
+  "executionMode": "LIVE_MODELS (real provider HTTP calls with deterministic oracles)",
+  "datasetVersion": "live-verifiable-12-v1.0.0",
+  "sampleSize": 12,
+  "generatedAt": "2026-12-08T23:24:45.730Z",
+  "environment": {
+    "nodeVersion": "v22.23.1",
+    "platform": "win32 10.0.26200 (x64)",
+    "cpu": "AMD Ryzen 5 7600 6-Core Processor              "
+  },
+  "results": [
+    {
+      "strategy": "always-premium",
+      "samples": 12,
+      "passCount": 8,
+      "passRate": 0.6667,
+      "totalCostUsd": 0.021126,
+      "costSavingsVsPremiumPct": 0,
+      "p95LatencyMs": 6259,
+      "escalationCount": 0,
+      "escalationRate": 0,
+      "misroutingRegretRate": 0
+    },
+    {
+      "strategy": "always-economy",
+      "samples": 12,
+      "passCount": 9,
+      "passRate": 0.75,
+      "totalCostUsd": 0.001531,
+      "costSavingsVsPremiumPct": 92.75,
+      "p95LatencyMs": 1635,
+      "escalationCount": 0,
+      "escalationRate": 0,
+      "misroutingRegretRate": 0.0833
+    },
+    {
+      "strategy": "rule-based",
+      "samples": 12,
+      "passCount": 9,
+      "passRate": 0.75,
+      "totalCostUsd": 0.018686,
+      "costSavingsVsPremiumPct": 11.55,
+      "p95LatencyMs": 6259,
+      "escalationCount": 0,
+      "escalationRate": 0,
+      "misroutingRegretRate": 0
+    },
+    {
+      "strategy": "evaluation-driven+escalation",
+      "samples": 12,
+      "passCount": 8,
+      "passRate": 0.6667,
+      "totalCostUsd": 0.018106,
+      "costSavingsVsPremiumPct": 14.3,
+      "p95LatencyMs": 6259,
+      "escalationCount": 2,
+      "escalationRate": 0.1667,
+      "misroutingRegretRate": 0.0833
+    }
+  ],
+  "limitations": [
+    "Executed live against real models [anthropic/claude-sonnet-4-6, anthropic/claude-haiku-5-5, deepseek/deepseek-chat] using deterministic verifiable oracles (exact label, JSON Schema parse, code invariants, math answers).",
+    "Skipped unavailable providers on this host: ollama/qwen2.5:7b (not reachable at http://127.0.0.1:11434).",
+    "Sample size (12 prompts) is intentionally compact to keep live API spend minimal; expand with your domain EvalLoom dataset for statistical significance."
+  ]
+}

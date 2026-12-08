@@ -61,9 +61,9 @@ const TIERS: HybridTierSpec[] = [
     qualityByCategory: { classification: 0.96, extraction: 0.93, coding: 0.93, reasoning: 0.84 },
   },
   {
-    id: 'anthropic/claude-sonnet-4-5',
+    id: 'anthropic/claude-sonnet-4-6',
     tier: 'cloud-premium',
-    modelTag: 'claude-sonnet-4-5',
+    modelTag: 'claude-sonnet-4-6',
     quantizationOrApi: 'Cloud API (Anthropic)',
     tokensPerSec: 64,
     ttftMs: 560,
@@ -155,17 +155,31 @@ async function main(): Promise<void> {
     outputTokens: number;
   }> = [];
 
+  const skippedLiveProviders: string[] = [];
+
   if (IS_LIVE_MODE) {
     const envPath = resolve(dirname(fileURLToPath(import.meta.url)), '../.env');
     if (existsSync(envPath)) {
       process.loadEnvFile(envPath);
     }
+    const ollamaUrl = process.env['OLLAMA_BASE_URL'] || 'http://127.0.0.1:11434';
     if ((process.env['OLLAMA_ENABLED'] ?? 'true') === 'true') {
-      const ollama = new OllamaAdapter({
-        baseUrl: process.env['OLLAMA_BASE_URL'] || 'http://127.0.0.1:11434',
-      });
-      const m = await probeLiveTierSpeed(ollama, 'ollama/qwen2.5:7b', 'qwen2.5:7b');
-      liveMeasuredTiers.push({ modelId: 'ollama/qwen2.5:7b', ...m });
+      let reachable = false;
+      try {
+        const res = await fetch(`${ollamaUrl.replace(/\/+$/, '')}/api/tags`, {
+          signal: AbortSignal.timeout(2_000),
+        });
+        reachable = res.ok;
+      } catch {
+        reachable = false;
+      }
+      if (reachable) {
+        const ollama = new OllamaAdapter({ baseUrl: ollamaUrl });
+        const m = await probeLiveTierSpeed(ollama, 'ollama/qwen2.5:7b', 'qwen2.5:7b');
+        liveMeasuredTiers.push({ modelId: 'ollama/qwen2.5:7b', ...m });
+      } else {
+        skippedLiveProviders.push(`ollama/qwen2.5:7b (not reachable at ${ollamaUrl})`);
+      }
     }
     if (process.env['DEEPSEEK_API_KEY']) {
       const deepseek = createDeepSeekAdapter({
@@ -180,12 +194,18 @@ async function main(): Promise<void> {
         apiKey: process.env['ANTHROPIC_API_KEY'],
         baseUrl: process.env['ANTHROPIC_BASE_URL'] || 'https://api.anthropic.com',
       });
-      const m = await probeLiveTierSpeed(
+      const mHaiku = await probeLiveTierSpeed(
         anthropic,
-        'anthropic/claude-sonnet-4-5',
-        'claude-sonnet-4-5'
+        'anthropic/claude-haiku-5-5',
+        'claude-haiku-5-5'
       );
-      liveMeasuredTiers.push({ modelId: 'anthropic/claude-sonnet-4-5', ...m });
+      liveMeasuredTiers.push({ modelId: 'anthropic/claude-haiku-5-5', ...mHaiku });
+      const mSonnet = await probeLiveTierSpeed(
+        anthropic,
+        'anthropic/claude-sonnet-4-6',
+        'claude-sonnet-4-6'
+      );
+      liveMeasuredTiers.push({ modelId: 'anthropic/claude-sonnet-4-6', ...mSonnet });
     }
   }
 
@@ -318,6 +338,7 @@ async function main(): Promise<void> {
     },
     tiers: TIERS,
     liveMeasuredTiers,
+    skippedLiveProviders,
     hybridSummary: {
       totalRequests: scenarios.length,
       restrictedRequests: scenarios.filter((s) => s.sensitivity === 'restricted').length,
@@ -392,8 +413,9 @@ async function main(): Promise<void> {
   const baseDir = dirname(fileURLToPath(import.meta.url));
   const reportsDir = resolve(baseDir, 'reports');
   await mkdir(reportsDir, { recursive: true });
-  await writeFile(resolve(reportsDir, 'benchmark-d-hybrid-local-cloud.json'), JSON.stringify(report, null, 2), 'utf8');
-  await writeFile(resolve(reportsDir, 'benchmark-d-hybrid-local-cloud.md'), md, 'utf8');
+  const suffix = IS_LIVE_MODE ? '-live' : '';
+  await writeFile(resolve(reportsDir, `benchmark-d-hybrid-local-cloud${suffix}.json`), JSON.stringify(report, null, 2), 'utf8');
+  await writeFile(resolve(reportsDir, `benchmark-d-hybrid-local-cloud${suffix}.md`), md, 'utf8');
 
   console.log(md);
 }

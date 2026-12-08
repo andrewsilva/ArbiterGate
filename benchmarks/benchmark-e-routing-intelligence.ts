@@ -228,7 +228,7 @@ function evaluateCacheMode(mode: 'exact' | 'semantic', threshold: number) {
     { q: 'What happens when the EvalLoom telemetry endpoint goes offline?', expectedAnswer: 'Fail-open: 0 failed inferences.' },
   ];
 
-  // 10 adversarial near-miss queries with DIFFERENT intent/entity (any hit here is a FALSE HIT!)
+  // 30 adversarial near-miss queries with DIFFERENT intent/entity/negation/numbers (any hit here is a FALSE POSITIVE!)
   const adversarialMisses = [
     'What is the refund policy for monthly starter plans?',
     'How do I delete my ArbiterGate API key permanently?',
@@ -240,10 +240,30 @@ function evaluateCacheMode(mode: 'exact' | 'semantic', threshold: number) {
     'How do I execute routing decisions with an LLM call?',
     'How do I configure Anthropic Claude models in ArbiterGate?',
     'What happens when the Ollama local model endpoint goes offline?',
+    'What is the refund policy for free trial accounts?',
+    'How do I revoke someone else API key in ArbiterGate?',
+    'What is the maximum response token limit in ArbiterGate?',
+    'How does fail-closed cloud-only routing work for public data?',
+    'Which Redis version is deprecated for ArbiterGate persistence?',
+    'How do I enable buffered JSON responses in chat completions?',
+    'What HTTP status code is returned when API key is missing?',
+    'How do I log routing decisions to PostgreSQL?',
+    'How do I configure DeepSeek models in ArbiterGate?',
+    'What happens when the Valkey cache server goes offline?',
+    'What is the cancellation policy for annual enterprise plans?',
+    'How do I generate my first ArbiterGate admin key safely?',
+    'What is the default request timeout in ArbiterGate?',
+    'How does local-first routing work for confidential data?',
+    'Which Drizzle ORM version is used for ArbiterGate persistence?',
+    'How do I abort streaming SSE responses mid-flight?',
+    'What HTTP status code is returned when a hard constraint fails?',
+    'How do I disable routing trace headers in production?',
+    'How do I configure OpenAI models in ArbiterGate?',
+    'What happens when the OpenTelemetry collector endpoint goes offline?',
   ];
 
   let trueHits = 0;
-  let falseHits = 0;
+  let falsePositives = 0;
 
   for (const t of trueQueries) {
     const res = cache.lookup({
@@ -255,7 +275,7 @@ function evaluateCacheMode(mode: 'exact' | 'semantic', threshold: number) {
       if (res.response.choices[0]?.message.content === t.expectedAnswer) {
         trueHits++;
       } else {
-        falseHits++;
+        falsePositives++;
       }
     }
   }
@@ -267,22 +287,33 @@ function evaluateCacheMode(mode: 'exact' | 'semantic', threshold: number) {
       request: { model: 'auto', messages: [{ role: 'user', content: adv }], temperature: 0 },
     });
     if (res.status === 'hit') {
-      falseHits++;
+      falsePositives++;
     }
   }
 
-  const totalHits = trueHits + falseHits;
+  const totalReturnedHits = trueHits + falsePositives;
+  // Rule-of-three 95% upper confidence bound when FP = 0: 3 / N_neg
+  const ruleOfThreeUpperFpr95 =
+    falsePositives === 0 ? Math.round((3 / adversarialMisses.length) * 10_000) / 10_000 : null;
+
   return {
     mode,
     threshold,
-    trueQueries: trueQueries.length,
-    adversarialQueries: adversarialMisses.length,
+    truePositiveQueries: trueQueries.length,
+    negativeAdversarialQueries: adversarialMisses.length,
     trueHits,
-    falseHits,
-    trueHitRate: Math.round((trueHits / trueQueries.length) * 10_000) / 10_000,
-    falseHitRate: totalHits > 0 ? Math.round((falseHits / totalHits) * 10_000) / 10_000 : 0,
-    adversarialFalseAcceptRate:
-      Math.round((falseHits / adversarialMisses.length) * 10_000) / 10_000,
+    falsePositives,
+    totalReturnedHits,
+    truePositiveHitRate: Math.round((trueHits / trueQueries.length) * 10_000) / 10_000,
+    /** False Discovery Rate among returned cache hits: FP / (TP + FP) */
+    falseDiscoveryRate:
+      totalReturnedHits > 0
+        ? Math.round((falsePositives / totalReturnedHits) * 10_000) / 10_000
+        : 0,
+    /** False Positive Rate over adversarial negative queries: FP / N_neg */
+    falsePositiveRate:
+      Math.round((falsePositives / adversarialMisses.length) * 10_000) / 10_000,
+    ruleOfThreeUpperFpr95,
   };
 }
 
@@ -401,8 +432,8 @@ async function main(): Promise<void> {
     responseCache: [cacheExact, cacheSemanticStrict, cacheSemanticLoose],
     limitations: [
       'The in-distribution split uses explicit task verbs and therefore represents an upper bound; the unseen multilingual holdout split (EN / PT-BR / ES natural implicit prompts) measures realistic out-of-distribution generalization.',
-      'DeterministicTaskClassifier intentionally runs at < 0.1 ms and $0 cost using structural signals + lightweight lexical patterns; implicit phrasing without explicit keywords falls back to "general" unless callers pass trusted `x-arbiter-task` headers or plug in a local embedding/ONNX classifier via `TaskClassifierPort`.',
-      'Semantic cache evaluation intentionally includes a looser threshold (0.70) alongside the strict default (0.92) to expose false-hit risk honestly on adversarial near-miss queries.',
+      'DeterministicTaskClassifier intentionally runs at < 0.1 ms and $0 cost using structural signals + lightweight lexical patterns; implicit phrasing without explicit keywords falls back to "general" unless callers pass trusted `x-arbiter-task` headers or plug in a specialized classifier via `TaskClassifierPort` (e.g., future MicroMind ONNX/embedding track).',
+      'Cache safety metrics report BOTH False Discovery Rate (FDR = FP / (TP + FP), share of returned hits that were wrong) AND False Positive Rate (FPR = FP / N_neg, share of adversarial negatives wrongly accepted). Zero observed false positives on N=30 negatives is NOT a formal safety guarantee (rule-of-three 95% upper confidence bound on FPR is <= 10.0%).',
     ],
   };
 
@@ -428,13 +459,27 @@ async function main(): Promise<void> {
         `| \`${c.category}\` | ${(c.precision * 100).toFixed(1)}% | ${(c.recall * 100).toFixed(1)}% | ${(c.f1 * 100).toFixed(1)}% | ${c.support} |`
     ),
     '',
-    '## 2. Experimental Project-Scoped Response Cache (Hit Rate vs False-Hit Rate)',
+    '### Applied Research Baseline (Future Specialized Classifiers via `TaskClassifierPort`)',
     '',
-    '| Mode | Threshold | True Hit Rate (10 valid) | False Hits (10 adversarial near-misses) | False-Hit Rate |',
-    '|---|---:|---:|---:|---:|',
+    '| Classifier Architecture | Unseen Multilingual Macro-F1 | Latency P50 | Status |',
+    '|---|---:|---:|---|',
+    `| Deterministic lexical + structural (current) | ${(unseenMultilingualHoldout.macroF1 * 100).toFixed(1)}% | ${unseenMultilingualHoldout.latencyP50Ms} ms | Measured |`,
+    '| Embeddings + linear classifier | TBD | TBD | Planned research |',
+    '| Specialized ONNX classifier (MicroMind track) | TBD | TBD | Planned research |',
+    '| Small Language Model (local) | TBD | TBD | Planned research |',
+    '| Hybrid (deterministic fast-path + ONNX fallback) | TBD | TBD | Planned research |',
+    '',
+    '## 2. Experimental Project-Scoped Response Cache (TPR, FDR & FPR)',
+    '',
+    '- **TPR (True Positive Hit Rate):** `TP / N_pos` — valid duplicates/paraphrases served from cache.',
+    '- **FDR (False Discovery Rate among returned hits):** `FP / (TP + FP)` — fraction of served cache hits that were incorrect.',
+    '- **FPR (False Positive Rate on negatives):** `FP / N_neg` — fraction of `30` adversarial near-miss negatives wrongly accepted as hits.',
+    '',
+    '| Mode | Threshold | TPR (`TP / N_pos`) | False Positives (`FP / N_neg`) | FDR (`FP / (TP+FP)`) | FPR (`FP / N_neg`) |',
+    '|---|---:|---:|---:|---:|---:|',
     ...report.responseCache.map(
       (c) =>
-        `| \`${c.mode}\` | ${c.threshold.toFixed(2)} | ${(c.trueHitRate * 100).toFixed(1)}% (${c.trueHits}/${c.trueQueries}) | ${c.falseHits}/${c.adversarialQueries} | ${(c.falseHitRate * 100).toFixed(1)}% |`
+        `| \`${c.mode}\` | ${c.threshold.toFixed(2)} | ${(c.truePositiveHitRate * 100).toFixed(1)}% (${c.trueHits}/${c.truePositiveQueries}) | ${c.falsePositives}/${c.negativeAdversarialQueries} | ${(c.falseDiscoveryRate * 100).toFixed(1)}% | ${(c.falsePositiveRate * 100).toFixed(1)}%${c.ruleOfThreeUpperFpr95 !== null ? ` (95% UCB ≤ ${(c.ruleOfThreeUpperFpr95 * 100).toFixed(1)}%)` : ''} |`
     ),
     '',
     '## Honest Limitations',

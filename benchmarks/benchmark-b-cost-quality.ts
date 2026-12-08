@@ -54,10 +54,10 @@ const IS_LIVE_MODE = process.argv.includes('--live');
 
 const MODELS: ModelDescriptor[] = [
   {
-    id: 'anthropic/claude-sonnet-4-5',
+    id: 'anthropic/claude-sonnet-4-6',
     provider: 'anthropic',
-    providerModelId: 'claude-sonnet-4-5',
-    displayName: 'Claude Sonnet 4.5',
+    providerModelId: 'claude-sonnet-4-6',
+    displayName: 'Claude Sonnet 4.6',
     capabilities: {
       streaming: true,
       toolCalling: true,
@@ -77,6 +77,31 @@ const MODELS: ModelDescriptor[] = [
     enabled: true,
     priority: 100,
     tags: ['cloud', 'premium'],
+  },
+  {
+    id: 'anthropic/claude-haiku-5-5',
+    provider: 'anthropic',
+    providerModelId: 'claude-haiku-5-5',
+    displayName: 'Claude Haiku 5.5',
+    capabilities: {
+      streaming: true,
+      toolCalling: true,
+      structuredOutput: true,
+      vision: true,
+      reasoning: false,
+      contextWindow: 200_000,
+      execution: 'cloud',
+    },
+    pricing: {
+      version: '2026-12',
+      effectiveFrom: '2026-12-01T00:00:00.000Z',
+      inputPer1MUsd: 0.8,
+      outputPer1MUsd: 4.0,
+      currency: 'USD',
+    },
+    enabled: true,
+    priority: 85,
+    tags: ['cloud', 'fast'],
   },
   {
     id: 'deepseek/deepseek-chat',
@@ -135,7 +160,7 @@ const REFERENCE_MODEL_CURVES: Record<
   string,
   Record<TaskCategory, { passRate: number; latencyMs: number }>
 > = {
-  'anthropic/claude-sonnet-4-5': {
+  'anthropic/claude-sonnet-4-6': {
     classification: { passRate: 0.99, latencyMs: 1120 },
     extraction: { passRate: 0.98, latencyMs: 1250 },
     coding: { passRate: 0.96, latencyMs: 1680 },
@@ -144,6 +169,16 @@ const REFERENCE_MODEL_CURVES: Record<
     tool_calling: { passRate: 0.98, latencyMs: 1150 },
     creative: { passRate: 0.97, latencyMs: 1320 },
     general: { passRate: 0.98, latencyMs: 1100 },
+  },
+  'anthropic/claude-haiku-5-5': {
+    classification: { passRate: 0.97, latencyMs: 680 },
+    extraction: { passRate: 0.95, latencyMs: 790 },
+    coding: { passRate: 0.91, latencyMs: 980 },
+    reasoning: { passRate: 0.88, latencyMs: 1120 },
+    summarization: { passRate: 0.96, latencyMs: 720 },
+    tool_calling: { passRate: 0.95, latencyMs: 740 },
+    creative: { passRate: 0.94, latencyMs: 810 },
+    general: { passRate: 0.96, latencyMs: 690 },
   },
   'deepseek/deepseek-chat': {
     classification: { passRate: 0.96, latencyMs: 620 },
@@ -630,21 +665,39 @@ function simulateCalibratedOutcome(
   };
 }
 
-function buildLiveAdaptersFromEnv(): Map<string, ProviderAdapter> {
+async function isOllamaReachable(baseUrl: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${baseUrl.replace(/\/+$/, '')}/api/tags`, {
+      signal: AbortSignal.timeout(2_000),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function buildLiveAdaptersFromEnv(): Promise<{
+  adapters: Map<string, ProviderAdapter>;
+  skipped: string[];
+}> {
   const envPath = resolve(dirname(fileURLToPath(import.meta.url)), '../.env');
   if (existsSync(envPath)) {
     process.loadEnvFile(envPath);
   }
   const adapters = new Map<string, ProviderAdapter>();
+  const skipped: string[] = [];
+
   if (process.env['ANTHROPIC_API_KEY']) {
-    adapters.set(
-      'anthropic/claude-sonnet-4-5',
-      new AnthropicAdapter({
-        apiKey: process.env['ANTHROPIC_API_KEY'],
-        baseUrl: process.env['ANTHROPIC_BASE_URL'] || 'https://api.anthropic.com',
-      })
-    );
+    const anthropic = new AnthropicAdapter({
+      apiKey: process.env['ANTHROPIC_API_KEY'],
+      baseUrl: process.env['ANTHROPIC_BASE_URL'] || 'https://api.anthropic.com',
+    });
+    adapters.set('anthropic/claude-sonnet-4-6', anthropic);
+    adapters.set('anthropic/claude-haiku-5-5', anthropic);
+  } else {
+    skipped.push('anthropic (ANTHROPIC_API_KEY not set)');
   }
+
   if (process.env['DEEPSEEK_API_KEY']) {
     adapters.set(
       'deepseek/deepseek-chat',
@@ -661,16 +714,18 @@ function buildLiveAdaptersFromEnv(): Map<string, ProviderAdapter> {
         baseUrl: process.env['OPENAI_BASE_URL'] || 'https://api.openai.com/v1',
       })
     );
+  } else {
+    skipped.push('deepseek/openai (no economy cloud key set)');
   }
-  if ((process.env['OLLAMA_ENABLED'] ?? 'true') === 'true') {
-    adapters.set(
-      'ollama/qwen2.5:7b',
-      new OllamaAdapter({
-        baseUrl: process.env['OLLAMA_BASE_URL'] || 'http://127.0.0.1:11434',
-      })
-    );
+
+  const ollamaUrl = process.env['OLLAMA_BASE_URL'] || 'http://127.0.0.1:11434';
+  if ((process.env['OLLAMA_ENABLED'] ?? 'true') === 'true' && (await isOllamaReachable(ollamaUrl))) {
+    adapters.set('ollama/qwen2.5:7b', new OllamaAdapter({ baseUrl: ollamaUrl }));
+  } else {
+    skipped.push(`ollama/qwen2.5:7b (not reachable at ${ollamaUrl})`);
   }
-  return adapters;
+
+  return { adapters, skipped };
 }
 
 function percentile(values: number[], p: number): number {
@@ -711,7 +766,7 @@ async function runStrategy(
       enabled: true,
       priority: 90,
       when: { taskCategory: 'reasoning' },
-      prefer: { strategy: 'priority', preferredModels: ['anthropic/claude-sonnet-4-5'] },
+      prefer: { strategy: 'priority', preferredModels: ['anthropic/claude-sonnet-4-6'] },
     },
   ];
 
@@ -784,19 +839,23 @@ async function runStrategy(
     let selectedModel: ModelDescriptor;
     let fallbacks: ModelDescriptor[] = [];
 
+    const premiumModel = registry.listAll().find((m) => m.id === 'anthropic/claude-sonnet-4-6') ?? registry.listAll()[0]!;
+    const economyModel = registry.listAll().find((m) => m.id === 'deepseek/deepseek-chat') ?? registry.listAll()[registry.listAll().length - 1]!;
+    const localModel = registry.listAll().find((m) => m.capabilities.execution === 'local') ?? economyModel;
+
     if (name === 'always-premium') {
-      selectedModel = MODELS[0]!;
+      selectedModel = premiumModel;
     } else if (name === 'always-economy') {
-      selectedModel = MODELS[1]!;
+      selectedModel = economyModel;
     } else if (name === 'always-local') {
-      selectedModel = MODELS[2]!;
+      selectedModel = localModel;
     } else if (name === 'rule-based') {
       const dec = router.route(item.request, {
         requestId: item.id,
         projectId: 'bench_b',
         taskCategory: item.trueCategory,
       });
-      selectedModel = dec.ok ? dec.selectedModel : MODELS[0]!;
+      selectedModel = dec.ok ? dec.selectedModel : premiumModel;
       fallbacks = dec.ok ? dec.fallbackModels : [];
     } else if (name === 'local-first+escalation') {
       const dec = router.route(item.request, {
@@ -804,7 +863,7 @@ async function runStrategy(
         projectId: 'bench_b',
         strategy: 'local-first',
       });
-      selectedModel = dec.ok ? dec.selectedModel : MODELS[2]!;
+      selectedModel = dec.ok ? dec.selectedModel : localModel;
       fallbacks = dec.ok ? dec.fallbackModels : [];
     } else {
       const dec = router.route(item.request, {
@@ -812,7 +871,7 @@ async function runStrategy(
         projectId: 'bench_b',
         strategy: 'evaluation_driven',
       });
-      selectedModel = dec.ok ? dec.selectedModel : MODELS[0]!;
+      selectedModel = dec.ok ? dec.selectedModel : premiumModel;
       fallbacks = dec.ok ? dec.fallbackModels : [];
     }
 
@@ -877,24 +936,35 @@ async function runStrategy(
 }
 
 async function main(): Promise<void> {
-  const registry = new ModelRegistry(MODELS);
+  const liveSetup = IS_LIVE_MODE ? await buildLiveAdaptersFromEnv() : undefined;
+  const liveAdapters = liveSetup?.adapters;
+  const activeModels = IS_LIVE_MODE
+    ? MODELS.filter((m) => liveAdapters?.has(m.id))
+    : MODELS.filter((m) => m.id !== 'anthropic/claude-haiku-5-5');
+
+  if (IS_LIVE_MODE && activeModels.length < 2) {
+    throw new Error(
+      `Need at least 2 reachable live models for Benchmark B --live. Skipped: ${liveSetup?.skipped.join('; ')}`
+    );
+  }
+
+  const registry = new ModelRegistry(activeModels);
   const evalStore = new InMemoryEvaluationProfileStore(buildEvalProfile());
   const perCategory = IS_LIVE_MODE ? 3 : 100;
   const workload = IS_LIVE_MODE
     ? buildLiveVerifiableWorkload()
     : buildStratifiedSimulationWorkload(perCategory);
 
-  const liveAdapters = IS_LIVE_MODE ? buildLiveAdaptersFromEnv() : undefined;
   const liveCache = IS_LIVE_MODE
     ? new Map<string, { response: ChatCompletionResponse; passed: boolean; latencyMs: number }>()
     : undefined;
 
+  const hasLocalModel = activeModels.some((m) => m.capabilities.execution === 'local');
   const strategyNames = [
     'always-premium',
     'always-economy',
-    'always-local',
+    ...(hasLocalModel ? ['always-local', 'local-first+escalation'] : []),
     'rule-based',
-    'local-first+escalation',
     'evaluation-driven+escalation',
   ];
 
@@ -931,8 +1001,11 @@ async function main(): Promise<void> {
     results,
     limitations: IS_LIVE_MODE
       ? [
-          'Executed live against configured providers using deterministic verifiable oracles (exact label, JSON Schema parse, code invariants, math answers).',
-          'Sample size (12 prompts) is intentionally small to keep live API spend minimal; expand with your domain EvalLoom dataset for statistical significance.',
+          `Executed live against real models [${activeModels.map((m) => m.id).join(', ')}] using deterministic verifiable oracles (exact label, JSON Schema parse, code invariants, math answers).`,
+          ...(liveSetup?.skipped.length
+            ? [`Skipped unavailable providers on this host: ${liveSetup.skipped.join('; ')}.`]
+            : []),
+          'Sample size (12 prompts) is intentionally compact to keep live API spend minimal; expand with your domain EvalLoom dataset for statistical significance.',
         ]
       : [
           'DRY-RUN SIMULATION ONLY: Uses real ArbiterGate RoutingEngine, DeterministicTaskClassifier, EvaluationProfile, and executeWithSafeEscalation, but model outputs are simulated via stratified difficulty quantiles (N=400, 100 per category) calibrated to reference pass-rate curves and published token pricing.',

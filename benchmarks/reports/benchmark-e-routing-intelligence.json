@@ -2,7 +2,7 @@
   "benchmark": "Benchmark E — Routing Intelligence, Classification Overhead & Cache False-Hit Rate",
   "inDistributionDatasetVersion": "stratified-80-explicit-v1.0.0",
   "holdoutDatasetVersion": "multilingual-holdout-80-v1.0.0",
-  "generatedAt": "2026-12-08T23:07:17.428Z",
+  "generatedAt": "2026-12-08T23:21:45.691Z",
   "environment": {
     "nodeVersion": "v22.23.1",
     "platform": "win32 10.0.26200 (x64)",
@@ -14,9 +14,9 @@
       "sampleSize": 80,
       "accuracy": 0.975,
       "macroF1": 0.9748,
-      "latencyP50Ms": 0.007,
-      "latencyP95Ms": 0.02,
-      "latencyP99Ms": 0.029,
+      "latencyP50Ms": 0.008,
+      "latencyP95Ms": 0.024,
+      "latencyP99Ms": 0.035,
       "classificationCostUsd": 0,
       "perCategory": [
         {
@@ -81,8 +81,8 @@
       "sampleSize": 80,
       "accuracy": 0.4125,
       "macroF1": 0.4232,
-      "latencyP50Ms": 0.008,
-      "latencyP95Ms": 0.023,
+      "latencyP50Ms": 0.009,
+      "latencyP95Ms": 0.028,
       "latencyP99Ms": 0.546,
       "classificationCostUsd": 0,
       "perCategory": [
@@ -149,40 +149,46 @@
     {
       "mode": "exact",
       "threshold": 1,
-      "trueQueries": 10,
-      "adversarialQueries": 10,
+      "truePositiveQueries": 10,
+      "negativeAdversarialQueries": 30,
       "trueHits": 5,
-      "falseHits": 0,
-      "trueHitRate": 0.5,
-      "falseHitRate": 0,
-      "adversarialFalseAcceptRate": 0
+      "falsePositives": 0,
+      "totalReturnedHits": 5,
+      "truePositiveHitRate": 0.5,
+      "falseDiscoveryRate": 0,
+      "falsePositiveRate": 0,
+      "ruleOfThreeUpperFpr95": 0.1
     },
     {
       "mode": "semantic",
       "threshold": 0.92,
-      "trueQueries": 10,
-      "adversarialQueries": 10,
+      "truePositiveQueries": 10,
+      "negativeAdversarialQueries": 30,
       "trueHits": 10,
-      "falseHits": 0,
-      "trueHitRate": 1,
-      "falseHitRate": 0,
-      "adversarialFalseAcceptRate": 0
+      "falsePositives": 0,
+      "totalReturnedHits": 10,
+      "truePositiveHitRate": 1,
+      "falseDiscoveryRate": 0,
+      "falsePositiveRate": 0,
+      "ruleOfThreeUpperFpr95": 0.1
     },
     {
       "mode": "semantic",
       "threshold": 0.7,
-      "trueQueries": 10,
-      "adversarialQueries": 10,
+      "truePositiveQueries": 10,
+      "negativeAdversarialQueries": 30,
       "trueHits": 10,
-      "falseHits": 7,
-      "trueHitRate": 1,
-      "falseHitRate": 0.4118,
-      "adversarialFalseAcceptRate": 0.7
+      "falsePositives": 14,
+      "totalReturnedHits": 24,
+      "truePositiveHitRate": 1,
+      "falseDiscoveryRate": 0.5833,
+      "falsePositiveRate": 0.4667,
+      "ruleOfThreeUpperFpr95": null
     }
   ],
   "limitations": [
     "The in-distribution split uses explicit task verbs and therefore represents an upper bound; the unseen multilingual holdout split (EN / PT-BR / ES natural implicit prompts) measures realistic out-of-distribution generalization.",
-    "DeterministicTaskClassifier intentionally runs at < 0.1 ms and $0 cost using structural signals + lightweight lexical patterns; implicit phrasing without explicit keywords falls back to \"general\" unless callers pass trusted `x-arbiter-task` headers or plug in a local embedding/ONNX classifier via `TaskClassifierPort`.",
-    "Semantic cache evaluation intentionally includes a looser threshold (0.70) alongside the strict default (0.92) to expose false-hit risk honestly on adversarial near-miss queries."
+    "DeterministicTaskClassifier intentionally runs at < 0.1 ms and $0 cost using structural signals + lightweight lexical patterns; implicit phrasing without explicit keywords falls back to \"general\" unless callers pass trusted `x-arbiter-task` headers or plug in a specialized classifier via `TaskClassifierPort` (e.g., future MicroMind ONNX/embedding track).",
+    "Cache safety metrics report BOTH False Discovery Rate (FDR = FP / (TP + FP), share of returned hits that were wrong) AND False Positive Rate (FPR = FP / N_neg, share of adversarial negatives wrongly accepted). Zero observed false positives on N=30 negatives is NOT a formal safety guarantee (rule-of-three 95% upper confidence bound on FPR is <= 10.0%)."
   ]
 }

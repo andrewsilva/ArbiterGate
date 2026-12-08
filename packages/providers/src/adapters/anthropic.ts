@@ -198,8 +198,9 @@ export class AnthropicAdapter implements ProviderAdapter {
     const maxTokens =
       request.max_completion_tokens ?? request.max_tokens ?? this.defaultMaxTokens;
 
+    const resolvedModel = options?.modelOverride ?? request.model;
     const payload: Record<string, unknown> = {
-      model: options?.modelOverride ?? request.model,
+      model: resolvedModel,
       max_tokens: maxTokens,
       messages: anthropicMessages,
       stream,
@@ -208,7 +209,9 @@ export class AnthropicAdapter implements ProviderAdapter {
     if (system) {
       payload['system'] = system;
     }
-    if (request.temperature !== undefined) {
+    // Anthropic Claude 5.x models reject the deprecated `temperature` parameter (HTTP 400).
+    const temperatureDeprecated = /^claude-[a-z]+-5(?:\b|-)/i.test(resolvedModel);
+    if (request.temperature !== undefined && !temperatureDeprecated) {
       payload['temperature'] = request.temperature;
     }
     if (request.top_p !== undefined) {
