@@ -370,24 +370,15 @@ export const DEFAULT_SECURITY_POLICIES: RoutingPolicy[] = [
 ];
 
 export class PolicyEngine {
-  private readonly policies: RoutingPolicy[];
+  private policies: RoutingPolicy[];
   private readonly fallbackDefaultStrategy: RoutingStrategy;
 
   constructor(
     policies: RoutingPolicy[] = DEFAULT_SECURITY_POLICIES,
     options: { fallbackDefaultStrategy?: RoutingStrategy } = {}
   ) {
-    const validatedDoc = PolicyDocumentSchema.parse({ version: '1.0', policies });
-    const conflicts = validatePolicies(validatedDoc.policies);
-    if (conflicts.length > 0) {
-      throw new PolicyValidationError(conflicts);
-    }
-    this.policies = [...validatedDoc.policies].sort((a, b) => {
-      if (b.priority !== a.priority) {
-        return b.priority - a.priority;
-      }
-      return a.id.localeCompare(b.id);
-    });
+    this.policies = [];
+    this.replacePolicies(policies);
     this.fallbackDefaultStrategy = options.fallbackDefaultStrategy ?? 'explicit';
   }
 
@@ -401,6 +392,46 @@ export class PolicyEngine {
 
   listPolicies(): RoutingPolicy[] {
     return [...this.policies];
+  }
+
+  /**
+   * Atomically validates and replaces the active policy set.
+   * Throws `PolicyValidationError` on any conflict without mutating existing live policies.
+   */
+  replacePolicies(policies: RoutingPolicy[]): RoutingPolicy[] {
+    const validatedDoc = PolicyDocumentSchema.parse({ version: '1.0', policies });
+    const conflicts = validatePolicies(validatedDoc.policies);
+    if (conflicts.length > 0) {
+      throw new PolicyValidationError(conflicts);
+    }
+    this.policies = [...validatedDoc.policies].sort((a, b) => {
+      if (b.priority !== a.priority) {
+        return b.priority - a.priority;
+      }
+      return a.id.localeCompare(b.id);
+    });
+    return this.listPolicies();
+  }
+
+  /**
+   * Atomically creates or updates a single policy by ID after full conflict validation.
+   */
+  upsertPolicy(policy: RoutingPolicy): RoutingPolicy[] {
+    const next = this.policies.filter((p) => p.id !== policy.id);
+    next.push(policy);
+    return this.replacePolicies(next);
+  }
+
+  /**
+   * Removes a policy by ID. Returns true if removed, false if not found.
+   */
+  deletePolicy(policyId: string): boolean {
+    const next = this.policies.filter((p) => p.id !== policyId);
+    if (next.length === this.policies.length) {
+      return false;
+    }
+    this.replacePolicies(next);
+    return true;
   }
 
   evaluate(context: PolicyEvaluationContext): EvaluatedPolicies {

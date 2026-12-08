@@ -540,6 +540,95 @@
   color: var(--text-secondary);
 }
 
+/* Phase 7 Live Control Plane Controls */
+.kpi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.btn-xs {
+  padding: 3px 8px;
+  font-size: 11px;
+}
+
+.budget-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.budget-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.budget-input {
+  width: 90px;
+  padding: 4px 7px;
+  font-size: 12.5px;
+}
+
+.tiny-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.kpi-note {
+  font-size: 11px;
+  color: var(--emerald);
+}
+
+.section-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.info-banner {
+  padding: 10px 14px;
+  border-radius: 9px;
+  background: rgba(52, 211, 153, 0.1);
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  color: #a7f3d0;
+  font-size: 13px;
+}
+
+.model-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.btn-danger-outline {
+  border-color: rgba(251, 113, 133, 0.4);
+  color: var(--rose);
+}
+
+.btn-danger-outline:hover:not(:disabled) {
+  background: var(--rose-dim);
+  border-color: var(--rose);
+}
+
+.builder-card {
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.policy-disabled {
+  opacity: 0.65;
+}
+
+.danger-text {
+  color: var(--rose);
+}
+
 @media (max-width: 1040px) {
   .shell {
     grid-template-columns: 1fr;

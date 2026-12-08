@@ -116,6 +116,11 @@ export interface BudgetStorePort {
   }): Promise<void>;
   release(input: { projectId: string; reservationId: string }): Promise<void>;
   getBudgetState(projectId: string): Promise<ProjectBudgetState | undefined>;
+  setBudget?(input: {
+    projectId: string;
+    limitUsd: number;
+    resetSpent?: boolean;
+  }): Promise<ProjectBudgetState>;
 }
 
 export class InMemoryEvaluationProfileStore implements EvaluationProfilePort {

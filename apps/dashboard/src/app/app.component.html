@@ -203,8 +203,36 @@
             </div>
 
             <div class="kpi-card card">
-              <span class="kpi-label">Project Budget ({{ ov.projectId }})</span>
-              @if (ov.budget; as b) {
+              <div class="kpi-head">
+                <span class="kpi-label">Project Budget ({{ ov.projectId }})</span>
+                <button type="button" class="btn btn-ghost btn-xs" (click)="openBudgetEditor()">
+                  {{ ov.budget ? 'Edit' : '+ Set Cap' }}
+                </button>
+              </div>
+              @if (editingBudget()) {
+                <form class="budget-edit-form" (ngSubmit)="saveBudget()">
+                  <div class="budget-edit-row">
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0.01"
+                      name="budgetLimitInput"
+                      [(ngModel)]="budgetLimitInput"
+                      class="mono budget-input"
+                    />
+                    <button type="submit" class="btn btn-primary btn-xs" [disabled]="budgetSaving()">
+                      Save
+                    </button>
+                    <button type="button" class="btn btn-ghost btn-xs" (click)="editingBudget.set(false)">
+                      Cancel
+                    </button>
+                  </div>
+                  <label class="tiny-check">
+                    <input type="checkbox" name="budgetResetSpent" [(ngModel)]="budgetResetSpent" />
+                    Reset spent counter to \$0
+                  </label>
+                </form>
+              } @else if (ov.budget; as b) {
                 <div class="kpi-value mono">\${{ b.remainingUsd.toFixed(4) }}</div>
                 <div class="budget-bar">
                   <div class="budget-fill" [style.width.%]="budgetPercent()"></div>
@@ -214,7 +242,10 @@
                 </div>
               } @else {
                 <div class="kpi-value muted">Uncapped</div>
-                <div class="kpi-sub">Set <code class="mono">ARBITERGATE_PROJECT_BUDGETS_JSON</code></div>
+                <div class="kpi-sub">Click <strong>+ Set Cap</strong> to enforce a live USD ceiling</div>
+              }
+              @if (budgetMessage()) {
+                <div class="kpi-note">{{ budgetMessage() }}</div>
               }
             </div>
 
@@ -633,6 +664,27 @@
 
         <!-- TAB 4: MODELS & CIRCUITS -->
         @if (activeTab() === 'models' && state.overview(); as ov) {
+          <div class="section-toolbar">
+            <div>
+              <h2 class="card-title">Registered Models & Live Circuit Breakers ({{ ov.models.length }})</h2>
+              <p class="card-subtitle">
+                Trip a circuit to test live failover / fail-closed protection, or reset tripped providers instantly.
+              </p>
+            </div>
+            <button
+              type="button"
+              class="btn btn-sm"
+              [disabled]="circuitBusy() !== null"
+              (click)="onCircuitAction('reset_all')"
+            >
+              Reset All Circuits
+            </button>
+          </div>
+
+          @if (circuitMessage()) {
+            <div class="info-banner">{{ circuitMessage() }}</div>
+          }
+
           <section class="models-grid">
             @for (m of ov.models; track m.id) {
               <div class="card model-card">
@@ -676,6 +728,28 @@
                   <span>Out: \${{ m.pricing.outputPer1MUsd }}/1M</span>
                   <span class="muted-cell">v{{ m.pricing.version }}</span>
                 </div>
+
+                <div class="model-actions">
+                  @if (m.circuitState === 'CLOSED') {
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-danger-outline"
+                      [disabled]="circuitBusy() !== null"
+                      (click)="onCircuitAction('open', m.id)"
+                    >
+                      Trip Circuit (OPEN)
+                    </button>
+                  } @else {
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-primary"
+                      [disabled]="circuitBusy() !== null"
+                      (click)="onCircuitAction('reset', m.id)"
+                    >
+                      Reset Circuit (CLOSED)
+                    </button>
+                  }
+                </div>
               </div>
             }
           </section>
@@ -684,6 +758,127 @@
         <!-- TAB 5: POLICIES -->
         @if (activeTab() === 'policies') {
           <div class="policies-stack">
+            <div class="section-toolbar">
+              <div>
+                <h2 class="card-title">Declarative Policy Engine ({{ state.policies().length }} active)</h2>
+                <p class="card-subtitle">
+                  Every write runs full atomic conflict detection — contradictory rules return HTTP 409 without mutating live routing.
+                </p>
+              </div>
+              <button
+                type="button"
+                class="btn btn-primary btn-sm"
+                (click)="showPolicyBuilder.set(!showPolicyBuilder())"
+              >
+                {{ showPolicyBuilder() ? 'Close Builder' : '+ New Policy' }}
+              </button>
+            </div>
+
+            @if (policyError()) {
+              <div class="alert-banner">{{ policyError() }}</div>
+            }
+            @if (policySuccess()) {
+              <div class="info-banner">{{ policySuccess() }}</div>
+            }
+
+            @if (showPolicyBuilder()) {
+              <section class="card builder-card">
+                <div class="card-header">
+                  <div>
+                    <h3 class="card-title">Create / Upsert Declarative Policy</h3>
+                    <p class="card-subtitle">Validated live against all existing policies before atomic hot-reload.</p>
+                  </div>
+                </div>
+                <form class="form-grid" (ngSubmit)="createPolicy()">
+                  <label class="field">
+                    <span>Policy ID</span>
+                    <input type="text" name="polId" [(ngModel)]="polId" placeholder="e.g. confidential-local-only" class="mono" />
+                  </label>
+
+                  <label class="field">
+                    <span>Policy Tier</span>
+                    <select name="polTier" [(ngModel)]="polTier">
+                      <option value="hard_constraint">hard_constraint (Fail-Closed)</option>
+                      <option value="soft_preference">soft_preference (Strategy / Floor)</option>
+                      <option value="default_strategy">default_strategy (Fallback)</option>
+                    </select>
+                  </label>
+
+                  <label class="field">
+                    <span>Priority (0–1000)</span>
+                    <input type="number" name="polPriority" [(ngModel)]="polPriority" min="0" max="1000" />
+                  </label>
+
+                  <label class="field">
+                    <span>Description (Optional)</span>
+                    <input type="text" name="polDescription" [(ngModel)]="polDescription" placeholder="Human-readable rationale" />
+                  </label>
+
+                  <label class="field">
+                    <span>When Sensitivity Matches</span>
+                    <select name="polWhenSensitivity" [(ngModel)]="polWhenSensitivity">
+                      <option value="">Any sensitivity</option>
+                      @for (s of sensitivities; track s) {
+                        <option [value]="s">{{ s }}</option>
+                      }
+                    </select>
+                  </label>
+
+                  <label class="field">
+                    <span>When Task Category Matches</span>
+                    <select name="polWhenTask" [(ngModel)]="polWhenTask">
+                      @for (t of taskCategories; track t) {
+                        <option [value]="t">{{ t || 'Any task category' }}</option>
+                      }
+                    </select>
+                  </label>
+
+                  @if (polTier === 'hard_constraint') {
+                    <label class="field">
+                      <span>Require Execution Tier</span>
+                      <select name="polRequireExecution" [(ngModel)]="polRequireExecution">
+                        <option value="">Any (local or cloud)</option>
+                        <option value="local">local only</option>
+                        <option value="cloud">cloud only</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span>Max Cost USD per Request (Optional)</span>
+                      <input type="number" step="0.001" min="0" name="polRequireMaxCost" [(ngModel)]="polRequireMaxCost" placeholder="e.g. 0.01" />
+                    </label>
+                  } @else if (polTier === 'soft_preference') {
+                    <label class="field">
+                      <span>Preferred Strategy</span>
+                      <select name="polPreferStrategy" [(ngModel)]="polPreferStrategy">
+                        @for (s of strategies; track s) {
+                          <option [value]="s">{{ s }}</option>
+                        }
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span>Min Eval Pass Rate (0–1, Optional)</span>
+                      <input type="number" step="0.05" min="0" max="1" name="polPreferMinPassRate" [(ngModel)]="polPreferMinPassRate" placeholder="e.g. 0.90" />
+                    </label>
+                  } @else {
+                    <label class="field full-width">
+                      <span>Default Strategy</span>
+                      <select name="polDefaultStrategy" [(ngModel)]="polDefaultStrategy">
+                        @for (s of strategies; track s) {
+                          <option [value]="s">{{ s }}</option>
+                        }
+                      </select>
+                    </label>
+                  }
+
+                  <div class="full-width actions-row">
+                    <button type="submit" class="btn btn-primary btn-sm" [disabled]="policySaving()">
+                      {{ policySaving() ? 'Validating & Saving…' : 'Save Policy Live' }}
+                    </button>
+                  </div>
+                </form>
+              </section>
+            }
+
             <section class="card">
               <div class="card-header">
                 <div>
@@ -695,10 +890,23 @@
                 <span class="pill pill-rose">HARD CONSTRAINT</span>
               </div>
               @for (p of hardPolicies(); track p.id) {
-                <div class="policy-card">
+                <div class="policy-card" [class.policy-disabled]="!p.enabled">
                   <div class="policy-card-head">
-                    <span class="mono policy-card-id">{{ p.id }}</span>
-                    <span class="pill pill-slate mono">priority: {{ p.priority }}</span>
+                    <div class="actions-row">
+                      <span class="mono policy-card-id">{{ p.id }}</span>
+                      <span class="pill" [class.pill-emerald]="p.enabled" [class.pill-slate]="!p.enabled">
+                        {{ p.enabled ? 'ENABLED' : 'DISABLED' }}
+                      </span>
+                    </div>
+                    <div class="actions-row">
+                      <span class="pill pill-slate mono">priority: {{ p.priority }}</span>
+                      <button type="button" class="btn btn-ghost btn-xs" (click)="togglePolicyEnabled(p)">
+                        {{ p.enabled ? 'Disable' : 'Enable' }}
+                      </button>
+                      <button type="button" class="btn btn-ghost btn-xs danger-text" (click)="removePolicy(p.id)">
+                        Delete
+                      </button>
+                    </div>
                   </div>
                   @if (p.description) {
                     <p class="policy-desc">{{ p.description }}</p>
@@ -717,13 +925,26 @@
                 <span class="pill pill-sky">SOFT PREFERENCE</span>
               </div>
               @if (softPolicies().length === 0) {
-                <p class="empty-table">No custom soft preference policies loaded (using request strategy / default strategy).</p>
+                <p class="empty-table">No custom soft preference policies loaded. Click <strong>+ New Policy</strong> above to add one live!</p>
               } @else {
                 @for (p of softPolicies(); track p.id) {
-                  <div class="policy-card">
+                  <div class="policy-card" [class.policy-disabled]="!p.enabled">
                     <div class="policy-card-head">
-                      <span class="mono policy-card-id">{{ p.id }}</span>
-                      <span class="pill pill-slate mono">priority: {{ p.priority }}</span>
+                      <div class="actions-row">
+                        <span class="mono policy-card-id">{{ p.id }}</span>
+                        <span class="pill" [class.pill-emerald]="p.enabled" [class.pill-slate]="!p.enabled">
+                          {{ p.enabled ? 'ENABLED' : 'DISABLED' }}
+                        </span>
+                      </div>
+                      <div class="actions-row">
+                        <span class="pill pill-slate mono">priority: {{ p.priority }}</span>
+                        <button type="button" class="btn btn-ghost btn-xs" (click)="togglePolicyEnabled(p)">
+                          {{ p.enabled ? 'Disable' : 'Enable' }}
+                        </button>
+                        <button type="button" class="btn btn-ghost btn-xs danger-text" (click)="removePolicy(p.id)">
+                          Delete
+                        </button>
+                      </div>
                     </div>
                     <pre class="json-view">{{ p | json }}</pre>
                   </div>
@@ -743,9 +964,22 @@
                 <p class="empty-table">Default engine fallback: <code class="mono">explicit</code> for named models, <code class="mono">priority</code> for <code class="mono">auto</code>.</p>
               } @else {
                 @for (p of defaultPolicies(); track p.id) {
-                  <div class="policy-card">
+                  <div class="policy-card" [class.policy-disabled]="!p.enabled">
                     <div class="policy-card-head">
-                      <span class="mono policy-card-id">{{ p.id }}</span>
+                      <div class="actions-row">
+                        <span class="mono policy-card-id">{{ p.id }}</span>
+                        <span class="pill" [class.pill-emerald]="p.enabled" [class.pill-slate]="!p.enabled">
+                          {{ p.enabled ? 'ENABLED' : 'DISABLED' }}
+                        </span>
+                      </div>
+                      <div class="actions-row">
+                        <button type="button" class="btn btn-ghost btn-xs" (click)="togglePolicyEnabled(p)">
+                          {{ p.enabled ? 'Disable' : 'Enable' }}
+                        </button>
+                        <button type="button" class="btn btn-ghost btn-xs danger-text" (click)="removePolicy(p.id)">
+                          Delete
+                        </button>
+                      </div>
                     </div>
                     <pre class="json-view">{{ p | json }}</pre>
                   </div>

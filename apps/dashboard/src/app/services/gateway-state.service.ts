@@ -173,4 +173,27 @@ export class GatewayStateService {
   ): AsyncGenerator<ChatCompletionChunk, void, void> {
     return this.createClient().chatCompletionsStream(request, options);
   }
+
+  async upsertPolicy(policy: RoutingPolicy): Promise<void> {
+    const res = await this.createClient().upsertPolicy(policy);
+    this.policies.set(res.data);
+    await this.refresh();
+  }
+
+  async deletePolicy(policyId: string): Promise<void> {
+    const res = await this.createClient().deletePolicy(policyId);
+    this.policies.set(res.data);
+    await this.refresh();
+  }
+
+  async setProjectBudget(limitUsd: number, resetSpent = false): Promise<void> {
+    const projectId = this.overview()?.projectId ?? 'default';
+    await this.createClient().setProjectBudget(projectId, { limitUsd, resetSpent });
+    await this.refresh();
+  }
+
+  async controlCircuit(action: 'open' | 'reset' | 'reset_all', target?: string): Promise<void> {
+    await this.createClient().controlCircuit({ action, ...(target ? { target } : {}) });
+    await this.refresh();
+  }
 }

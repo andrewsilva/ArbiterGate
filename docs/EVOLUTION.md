@@ -14,7 +14,11 @@ This document tracks the phased delivery of **ArbiterGate** from Phase 0 through
   - **Phase 4 (Observability, EvalLoom Integration & MVP `v0.1.0` Benchmarks — OpenTelemetry, `integrations/evalloom`, Examples, Measured Benchmarks A & C)**
   - **Phase 5 (Hybrid Intelligence — `DeterministicTaskClassifier`, Closed-Loop `evaluation_driven` Auto-Classification, Verifiable Safe Model Escalation, Project-Scoped Exact/Semantic Cache, Control Plane Overview API, Measured Benchmarks B/D/E)**
   - **Phase 6 (Distribution & Developer Experience — `@arbitergate/dashboard` Angular 22 Admin UI + Interactive Routing Simulator, `@arbitergate/sdk` TypeScript Client, Full-Stack Docker Compose `--profile app`)**
-- **Status:** All roadmap phases **0 through 6 complete** across 8 Nx workspace projects (`69/69` passing tests, Benchmarks A–E published).
+  - **Phase 7 (Live Control Plane CRUD — Atomic Hot-Reload Policies, Live Project Budgets, Live Circuit Trip/Reset in Gateway, SDK & Angular 22 Dashboard)**
+- **Next Up (`v0.2.0` Track):**
+  - **Phase 8:** Native **Google Gemini** + local **vLLM** zero-SDK providers
+  - **Phase 9:** Production Ops & Release `v0.1.0` (Prometheus `/metrics`, OTel/Grafana Compose profile, Postgres migration CLI, Release/npm CI workflow)
+  - **Phase 10:** Dashboard Analytics Charts & Live EvaluationProfile Editor
 
 ---
 
@@ -66,3 +70,17 @@ This document tracks the phased delivery of **ArbiterGate** from Phase 0 through
 - [x] `@arbitergate/sdk` (`packages/sdk`, zero-dependency Node 22 + browser TypeScript client) covering Data Plane (`chatCompletions`, `chatCompletionsStream`) and Control Plane (`simulateRouting`, `listModels`, `listPolicies`, `getProjectBudget`, `getGatewayOverview`).
 - [x] One-command Docker Compose full stack (`docker compose --profile app up --build`) with multi-stage Dockerfiles (`apps/gateway/Dockerfile`, `apps/dashboard/Dockerfile` + Nginx SSE-safe `/api/*` reverse proxy).
 - **Acceptance Criteria:** All 8 workspace projects (`contracts`, `core`, `providers`, `persistence`, `evalloom-integration`, `sdk`, `gateway`, `dashboard`) pass `pnpm build`, `pnpm typecheck`, `pnpm lint`, and `pnpm test` (`69/69` tests passing) with strict `@nx/enforce-module-boundaries` enforcement.
+
+### Phase 7 — Live Control Plane CRUD (`v0.2.0`) — Done
+- [x] Atomic hot-reload `PolicyEngine.upsertPolicy` / `deletePolicy` / `replacePolicies` with load-time conflict rollback (`HTTP 409 policy_conflict`), `ProviderCircuitBreaker.forceOpen` / per-model health checking, and `BudgetStorePort.setBudget`.
+- [x] Live Control Plane endpoints: `POST /v1/policies`, `DELETE /v1/policies/:policyId`, `PUT /v1/projects/:projectId/budget` (strict cross-project `403` isolation), and `POST /v1/circuits/action`.
+- [x] `@arbitergate/sdk` CRUD helpers + live Policy Builder, Toggle/Delete, Inline Budget Editor, and Circuit Trip/Reset buttons in `@arbitergate/dashboard` (Angular 22).
+
+### Phase 8 — Native Google Gemini & Local vLLM Providers (`v0.2.0`)
+- [ ] Zero-SDK `GeminiAdapter` (`/v1beta/models/:model:generateContent` + SSE streaming) and `VllmAdapter` (OpenAI-compatible local GPU server with health & model discovery probes).
+
+### Phase 9 — Production Ops & Release `v0.1.0`
+- [ ] Prometheus `/metrics` endpoint, OTel Collector + Grafana Compose profile with prebuilt ArbiterGate dashboard JSON, Postgres SQL migration runner CLI, and automated GitHub Release / npm publish workflow.
+
+### Phase 10 — Dashboard Analytics Charts & EvaluationProfile Editor
+- [ ] Latency/cost breakdown SVG charts, interactive EvaluationProfile JSON loader/editor in Angular 22 Dashboard, and live visual verification.

@@ -186,6 +186,14 @@ export class ProviderCircuitBreaker {
     return Array.from(this.records.keys()).map((key) => this.getSnapshot(key));
   }
 
+  forceOpen(key: string): void {
+    const record = this.getOrCreate(key);
+    record.state = 'OPEN';
+    record.consecutiveFailures = this.failureThreshold;
+    record.openedAtMs = this.nowMs();
+    record.halfOpenInFlight = 0;
+  }
+
   reset(key?: string): void {
     if (key) {
       this.records.delete(key);
@@ -195,14 +203,16 @@ export class ProviderCircuitBreaker {
   }
 
   /**
-   * Adapts this per-provider CircuitBreaker to `ModelHealthPort` for Stage 5 of `RoutingEngine`.
+   * Adapts this per-provider / per-model CircuitBreaker to `ModelHealthPort` for Stage 5 of `RoutingEngine`.
    */
   asModelHealthPort(fallbackHealthPort?: ModelHealthPort): ModelHealthPort {
     return {
       getHealth: (modelId: string): ModelHealthSnapshot | undefined => {
         const external = fallbackHealthPort?.getHealth(modelId);
         const providerKey = modelId.includes('/') ? modelId.slice(0, modelId.indexOf('/')) : modelId;
-        const snap = this.getSnapshot(providerKey);
+        const modelSnap = this.records.has(modelId) ? this.getSnapshot(modelId) : undefined;
+        const providerSnap = this.getSnapshot(providerKey);
+        const snap = modelSnap?.state === 'OPEN' ? modelSnap : providerSnap;
 
         if (external && (external.circuitState === 'OPEN' || !external.available)) {
           return external;
@@ -218,7 +228,7 @@ export class ProviderCircuitBreaker {
         }
         return {
           modelId,
-          circuitState: snap.state,
+          circuitState: modelSnap?.state === 'HALF_OPEN' ? 'HALF_OPEN' : snap.state,
           available: external?.available ?? true,
           ...(external?.p95LatencyMs !== undefined
             ? { p95LatencyMs: external.p95LatencyMs }

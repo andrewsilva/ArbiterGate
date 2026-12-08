@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Phase 7 — Live Control Plane CRUD (`@arbitergate/core`, `@arbitergate/gateway`, `@arbitergate/sdk`, `@arbitergate/dashboard`):**
+  - Added atomic `PolicyEngine.upsertPolicy`, `deletePolicy`, and `replacePolicies` (validates full conflict graph before swapping live rules), `ProviderCircuitBreaker.forceOpen` with per-model/per-provider health checks, and `BudgetStorePort.setBudget`.
+  - Exposed `POST /v1/policies` (`409 policy_conflict` on contradiction), `DELETE /v1/policies/:policyId`, tenant-isolated `PUT /v1/projects/:projectId/budget`, and `POST /v1/circuits/action` (`open` / `reset` / `reset_all`) with CORS `PUT, DELETE` support.
+  - Extended `@arbitergate/sdk` and `@arbitergate/dashboard` with live Policy Builder, Enable/Disable/Delete controls, Inline Project Budget editor, and live Circuit Breaker Trip/Reset controls.
 - **Phase 6 — Distribution & Developer Experience (`@arbitergate/dashboard`, `@arbitergate/sdk`, Full-Stack Docker):**
   - Added `@arbitergate/dashboard` (`apps/dashboard`, `scope:dashboard`): Angular 22.3 zoneless signals Admin Console with Overview & live project-scoped Trace Inspector, Interactive Routing Simulator (presets + outage fault injection), Live Buffered/SSE Inference Playground, Models & Circuit Breakers grid, and three-tier Policies explorer.
   - Added `@arbitergate/sdk` (`packages/sdk`, `scope:sdk`): zero-dependency TypeScript client for Node.js 22+ and browsers covering OpenAI-compatible buffered/SSE completions, routing simulation, and Control Plane APIs.

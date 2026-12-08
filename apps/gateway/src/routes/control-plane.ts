@@ -3,14 +3,16 @@ import {
   OpenAIErrorResponseSchema,
   RoutingDecisionTraceSchema,
   RoutingPolicySchema,
-  type RoutingPolicy,
 } from '@arbitergate/contracts';
-import type {
-  BudgetStorePort,
-  EvaluationProfilePort,
-  ModelHealthPort,
-  ResponseCachePort,
-  TelemetryEvent,
+import {
+  PolicyValidationError,
+  type BudgetStorePort,
+  type EvaluationProfilePort,
+  type ModelHealthPort,
+  type PolicyEngine,
+  type ProviderCircuitBreaker,
+  type ResponseCachePort,
+  type TelemetryEvent,
 } from '@arbitergate/core';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
@@ -79,9 +81,32 @@ const GatewayOverviewResponseSchema = z.object({
   recentDecisions: z.array(RecentDecisionSummarySchema),
 });
 
+const PolicyIdParamsSchema = z.object({
+  policyId: z.string().min(1),
+});
+
+const CircuitActionBodySchema = z.object({
+  action: z.enum(['open', 'reset', 'reset_all']),
+  target: z.string().min(1).optional(),
+});
+
+const CircuitActionResponseSchema = z.object({
+  ok: z.literal(true),
+  action: z.enum(['open', 'reset', 'reset_all']),
+  target: z.string().optional(),
+  circuits: z.array(
+    z.object({
+      modelId: z.string(),
+      circuitState: z.enum(['CLOSED', 'OPEN', 'HALF_OPEN']),
+      available: z.boolean(),
+    })
+  ),
+});
+
 export interface ControlPlaneRoutesOptions {
   catalog: ModelCatalog;
-  policies: readonly RoutingPolicy[];
+  policyEngine: PolicyEngine;
+  circuitBreaker: ProviderCircuitBreaker;
   healthPort: ModelHealthPort;
   budgetStore: BudgetStorePort;
   evaluationProfilePort?: EvaluationProfilePort;
@@ -112,8 +137,140 @@ export function registerControlPlaneRoutes(
     async () => {
       return {
         object: 'list' as const,
-        data: [...options.policies],
+        data: options.policyEngine.listPolicies(),
       };
+    }
+  );
+
+  typedApp.post(
+    '/v1/policies',
+    {
+      schema: {
+        tags: ['Control Plane'],
+        summary: 'Create or update a declarative routing policy with atomic conflict validation',
+        security: [{ bearerAuth: [] }],
+        body: RoutingPolicySchema,
+        response: {
+          200: PoliciesListResponseSchema,
+          400: OpenAIErrorResponseSchema,
+          401: OpenAIErrorResponseSchema,
+          409: OpenAIErrorResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      try {
+        const updated = options.policyEngine.upsertPolicy(request.body);
+        return reply.status(200).send({
+          object: 'list' as const,
+          data: updated,
+        });
+      } catch (err) {
+        if (err instanceof PolicyValidationError) {
+          return reply.status(409).send({
+            error: {
+              message: err.message,
+              type: 'policy_conflict_error',
+              param: 'policy',
+              code: 'policy_conflict',
+            },
+          });
+        }
+        throw err;
+      }
+    }
+  );
+
+  typedApp.delete(
+    '/v1/policies/:policyId',
+    {
+      schema: {
+        tags: ['Control Plane'],
+        summary: 'Delete a declarative routing policy by ID',
+        security: [{ bearerAuth: [] }],
+        params: PolicyIdParamsSchema,
+        response: {
+          200: PoliciesListResponseSchema,
+          401: OpenAIErrorResponseSchema,
+          404: OpenAIErrorResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const removed = options.policyEngine.deletePolicy(request.params.policyId);
+      if (!removed) {
+        return reply.status(404).send({
+          error: {
+            message: `Policy "${request.params.policyId}" not found.`,
+            type: 'invalid_request_error',
+            param: 'policyId',
+            code: 'policy_not_found',
+          },
+        });
+      }
+      return reply.status(200).send({
+        object: 'list' as const,
+        data: options.policyEngine.listPolicies(),
+      });
+    }
+  );
+
+  typedApp.post(
+    '/v1/circuits/action',
+    {
+      schema: {
+        tags: ['Control Plane'],
+        summary: 'Trip (open) or reset provider/model circuit breakers live',
+        security: [{ bearerAuth: [] }],
+        body: CircuitActionBodySchema,
+        response: {
+          200: CircuitActionResponseSchema,
+          400: OpenAIErrorResponseSchema,
+          401: OpenAIErrorResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const { action, target } = request.body;
+      if (action === 'reset_all') {
+        options.circuitBreaker.reset();
+      } else if (!target) {
+        return reply.status(400).send({
+          error: {
+            message: `Field "target" (modelId or provider) is required for action "${action}".`,
+            type: 'invalid_request_error',
+            param: 'target',
+            code: 'missing_target',
+          },
+        });
+      } else if (action === 'open') {
+        options.circuitBreaker.forceOpen(target);
+      } else {
+        options.circuitBreaker.reset(target);
+        // Also reset provider-level breaker if a modelId like "ollama/qwen2.5:7b" was passed
+        if (target.includes('/')) {
+          options.circuitBreaker.reset(target.slice(0, target.indexOf('/')));
+        }
+      }
+
+      const circuits = options.catalog
+        .getRegistry()
+        .listAll()
+        .map((m) => {
+          const health = options.healthPort.getHealth(m.id);
+          return {
+            modelId: m.id,
+            circuitState: health?.circuitState ?? ('CLOSED' as const),
+            available: health?.available ?? true,
+          };
+        });
+
+      return reply.status(200).send({
+        ok: true as const,
+        action,
+        ...(target ? { target } : {}),
+        circuits,
+      });
     }
   );
 
@@ -172,7 +329,7 @@ export function registerControlPlaneRoutes(
         projectId,
         environment: options.environment,
         models,
-        policiesCount: options.policies.length,
+        policiesCount: options.policyEngine.listPolicies().length,
         evaluationProfileVersion: options.evaluationProfilePort?.getProfile()?.version ?? null,
         cache: cacheStats
           ? {

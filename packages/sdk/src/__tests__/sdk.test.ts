@@ -156,4 +156,52 @@ describe('@arbitergate/sdk (ArbiterGateClient)', () => {
 
     await expect(client.getProjectBudget('other')).rejects.toBeInstanceOf(ArbiterGateApiError);
   });
+
+  it('supports Control Plane CRUD helpers (upsertPolicy, deletePolicy, setProjectBudget, controlCircuit)', async () => {
+    const calls: string[] = [];
+    const client = new ArbiterGateClient({
+      baseUrl: 'http://localhost:4000',
+      apiKey: 'ag_sdk_test',
+      fetchFn: async (url, init) => {
+        calls.push(`${init?.method ?? 'GET'} ${String(url)}`);
+        if (String(url).includes('/budget')) {
+          return new Response(
+            JSON.stringify({ projectId: 'default', limitUsd: 50, spentUsd: 0, reservedUsd: 0, remainingUsd: 50 }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (String(url).includes('/circuits/action')) {
+          return new Response(
+            JSON.stringify({ ok: true, action: 'reset_all', circuits: [] }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        return new Response(
+          JSON.stringify({ object: 'list', data: [] }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      },
+    });
+
+    await client.upsertPolicy({
+      id: 'p1',
+      tier: 'default_strategy',
+      enabled: true,
+      priority: 10,
+      when: {},
+      strategy: 'local-first',
+    });
+    await client.deletePolicy('p1');
+    const budget = await client.setProjectBudget('default', { limitUsd: 50, resetSpent: true });
+    const circuit = await client.controlCircuit({ action: 'reset_all' });
+
+    expect(budget.limitUsd).toBe(50);
+    expect(circuit.ok).toBe(true);
+    expect(calls).toEqual([
+      'POST http://localhost:4000/v1/policies',
+      'DELETE http://localhost:4000/v1/policies/p1',
+      'PUT http://localhost:4000/v1/projects/default/budget',
+      'POST http://localhost:4000/v1/circuits/action',
+    ]);
+  });
 });

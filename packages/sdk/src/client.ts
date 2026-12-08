@@ -268,6 +268,36 @@ export class ArbiterGateClient {
     return (await res.json()) as { object: 'list'; data: RoutingPolicy[] };
   }
 
+  async upsertPolicy(
+    policy: RoutingPolicy,
+    signal?: AbortSignal
+  ): Promise<{ object: 'list'; data: RoutingPolicy[] }> {
+    const res = await this.fetchFn(`${this.baseUrl}/v1/policies`, {
+      method: 'POST',
+      headers: this.buildHeaders(undefined, true),
+      body: JSON.stringify(policy),
+      ...(signal ? { signal } : {}),
+    });
+    await this.throwIfNotOk(res);
+    return (await res.json()) as { object: 'list'; data: RoutingPolicy[] };
+  }
+
+  async deletePolicy(
+    policyId: string,
+    signal?: AbortSignal
+  ): Promise<{ object: 'list'; data: RoutingPolicy[] }> {
+    const res = await this.fetchFn(
+      `${this.baseUrl}/v1/policies/${encodeURIComponent(policyId)}`,
+      {
+        method: 'DELETE',
+        headers: this.buildHeaders(),
+        ...(signal ? { signal } : {}),
+      }
+    );
+    await this.throwIfNotOk(res);
+    return (await res.json()) as { object: 'list'; data: RoutingPolicy[] };
+  }
+
   async getProjectBudget(projectId: string, signal?: AbortSignal): Promise<ProjectBudgetResponse> {
     const res = await this.fetchFn(
       `${this.baseUrl}/v1/projects/${encodeURIComponent(projectId)}/budget`,
@@ -279,6 +309,48 @@ export class ArbiterGateClient {
     );
     await this.throwIfNotOk(res);
     return (await res.json()) as ProjectBudgetResponse;
+  }
+
+  async setProjectBudget(
+    projectId: string,
+    input: { limitUsd: number; resetSpent?: boolean },
+    signal?: AbortSignal
+  ): Promise<ProjectBudgetResponse> {
+    const res = await this.fetchFn(
+      `${this.baseUrl}/v1/projects/${encodeURIComponent(projectId)}/budget`,
+      {
+        method: 'PUT',
+        headers: this.buildHeaders(undefined, true),
+        body: JSON.stringify(input),
+        ...(signal ? { signal } : {}),
+      }
+    );
+    await this.throwIfNotOk(res);
+    return (await res.json()) as ProjectBudgetResponse;
+  }
+
+  async controlCircuit(
+    input: { action: 'open' | 'reset' | 'reset_all'; target?: string },
+    signal?: AbortSignal
+  ): Promise<{
+    ok: true;
+    action: 'open' | 'reset' | 'reset_all';
+    target?: string;
+    circuits: Array<{ modelId: string; circuitState: 'CLOSED' | 'OPEN' | 'HALF_OPEN'; available: boolean }>;
+  }> {
+    const res = await this.fetchFn(`${this.baseUrl}/v1/circuits/action`, {
+      method: 'POST',
+      headers: this.buildHeaders(undefined, true),
+      body: JSON.stringify(input),
+      ...(signal ? { signal } : {}),
+    });
+    await this.throwIfNotOk(res);
+    return (await res.json()) as {
+      ok: true;
+      action: 'open' | 'reset' | 'reset_all';
+      target?: string;
+      circuits: Array<{ modelId: string; circuitState: 'CLOSED' | 'OPEN' | 'HALF_OPEN'; available: boolean }>;
+    };
   }
 
   async getGatewayOverview(signal?: AbortSignal): Promise<GatewayOverviewResponse> {

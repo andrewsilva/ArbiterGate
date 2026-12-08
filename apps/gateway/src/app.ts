@@ -190,7 +190,7 @@ export async function buildGatewayApp(options: BuildGatewayAppOptions): Promise<
       if (origin && (allowedCorsOrigins.has('*') || allowedCorsOrigins.has(origin))) {
         reply.header('access-control-allow-origin', origin);
         reply.header('vary', 'Origin');
-        reply.header('access-control-allow-methods', 'GET, POST, OPTIONS');
+        reply.header('access-control-allow-methods', 'GET, POST, PUT, DELETE, OPTIONS');
         reply.header(
           'access-control-allow-headers',
           'authorization, content-type, x-api-key, x-request-id, x-arbiter-task, x-arbiter-sensitivity, x-arbiter-strategy, x-arbiter-explain, x-arbiter-cache'
@@ -304,7 +304,8 @@ export async function buildGatewayApp(options: BuildGatewayAppOptions): Promise<
   registerProjectBudgetRoutes(app, budgetStore);
   registerControlPlaneRoutes(app, {
     catalog: options.catalog,
-    policies: effectivePolicies,
+    policyEngine,
+    circuitBreaker,
     healthPort,
     budgetStore,
     evaluationProfilePort: options.evaluationProfilePort,

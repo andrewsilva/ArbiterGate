@@ -3,7 +3,10 @@ import { Component, computed, inject, signal, type OnInit } from '@angular/core'
 import { FormsModule } from '@angular/forms';
 import type {
   DataSensitivity,
+  ExecutionTier,
+  ProviderType,
   RoutingDecisionTrace,
+  RoutingPolicy,
   RoutingSimulateResponse,
   RoutingStrategy,
   TaskCategory,
@@ -89,6 +92,34 @@ export class AppComponent implements OnInit {
   readonly playMeta = signal<ArbiterResponseMeta | null>(null);
   readonly playTrace = signal<RoutingDecisionTrace | null>(null);
   private playAbort?: AbortController;
+
+  // Phase 7: Live Budget Editor state
+  readonly editingBudget = signal(false);
+  budgetLimitInput = 25;
+  budgetResetSpent = false;
+  readonly budgetSaving = signal(false);
+  readonly budgetMessage = signal<string | null>(null);
+
+  // Phase 7: Live Circuit Breaker controls state
+  readonly circuitBusy = signal<string | null>(null);
+  readonly circuitMessage = signal<string | null>(null);
+
+  // Phase 7: Live Policy Builder state
+  readonly showPolicyBuilder = signal(false);
+  polId = '';
+  polDescription = '';
+  polTier: 'hard_constraint' | 'soft_preference' | 'default_strategy' = 'hard_constraint';
+  polPriority = 500;
+  polWhenSensitivity: DataSensitivity | '' = 'confidential';
+  polWhenTask: TaskCategory | '' = '';
+  polRequireExecution: ExecutionTier | '' = 'local';
+  polRequireMaxCost: number | null = null;
+  polPreferStrategy: RoutingStrategy = 'lowest-cost';
+  polPreferMinPassRate: number | null = null;
+  polDefaultStrategy: RoutingStrategy = 'local-first';
+  readonly policySaving = signal(false);
+  readonly policyError = signal<string | null>(null);
+  readonly policySuccess = signal<string | null>(null);
 
   readonly budgetPercent = computed(() => {
     const b = this.state.overview()?.budget;
@@ -306,5 +337,151 @@ export class AppComponent implements OnInit {
   stopPlayground(): void {
     this.playAbort?.abort();
     this.playRunning.set(false);
+  }
+
+  // Phase 7: Live Control Plane actions
+  openBudgetEditor(): void {
+    const current = this.state.overview()?.budget;
+    this.budgetLimitInput = current ? current.limitUsd : 25;
+    this.budgetResetSpent = false;
+    this.budgetMessage.set(null);
+    this.editingBudget.set(true);
+  }
+
+  async saveBudget(): Promise<void> {
+    this.budgetSaving.set(true);
+    this.budgetMessage.set(null);
+    try {
+      await this.state.setProjectBudget(Number(this.budgetLimitInput), this.budgetResetSpent);
+      this.editingBudget.set(false);
+      this.budgetMessage.set(`Budget updated to $${Number(this.budgetLimitInput).toFixed(2)}.`);
+    } catch (err: unknown) {
+      this.budgetMessage.set(err instanceof Error ? err.message : 'Failed to update budget.');
+    } finally {
+      this.budgetSaving.set(false);
+    }
+  }
+
+  async onCircuitAction(action: 'open' | 'reset' | 'reset_all', target?: string): Promise<void> {
+    this.circuitBusy.set(target ?? '__all__');
+    this.circuitMessage.set(null);
+    try {
+      await this.state.controlCircuit(action, target);
+      this.circuitMessage.set(
+        action === 'reset_all'
+          ? 'All circuit breakers reset to CLOSED.'
+          : `Circuit for ${target} set to ${action === 'open' ? 'OPEN' : 'CLOSED'}.`
+      );
+    } catch (err: unknown) {
+      this.circuitMessage.set(err instanceof Error ? err.message : 'Circuit update failed.');
+    } finally {
+      this.circuitBusy.set(null);
+    }
+  }
+
+  async createPolicy(): Promise<void> {
+    this.policySaving.set(true);
+    this.policyError.set(null);
+    this.policySuccess.set(null);
+
+    const id = this.polId.trim();
+    if (!id) {
+      this.policyError.set('Policy ID is required (e.g. "confidential-local-only").');
+      this.policySaving.set(false);
+      return;
+    }
+
+    const when: { sensitivity?: DataSensitivity; taskCategory?: TaskCategory } = {};
+    if (this.polWhenSensitivity) when.sensitivity = this.polWhenSensitivity;
+    if (this.polWhenTask) when.taskCategory = this.polWhenTask;
+
+    let policy: RoutingPolicy;
+    if (this.polTier === 'hard_constraint') {
+      const requireObj: {
+        execution?: ExecutionTier;
+        allowedProviders?: ProviderType[];
+        maxCostUsd?: number;
+      } = {};
+      if (this.polRequireExecution) requireObj.execution = this.polRequireExecution;
+      if (this.polRequireMaxCost !== null && this.polRequireMaxCost > 0) {
+        requireObj.maxCostUsd = Number(this.polRequireMaxCost);
+      }
+      policy = {
+        id,
+        ...(this.polDescription.trim() ? { description: this.polDescription.trim() } : {}),
+        tier: 'hard_constraint',
+        enabled: true,
+        priority: Number(this.polPriority),
+        when,
+        require: requireObj,
+      };
+    } else if (this.polTier === 'soft_preference') {
+      policy = {
+        id,
+        ...(this.polDescription.trim() ? { description: this.polDescription.trim() } : {}),
+        tier: 'soft_preference',
+        enabled: true,
+        priority: Number(this.polPriority),
+        when,
+        prefer: {
+          strategy: this.polPreferStrategy,
+          ...(this.polPreferMinPassRate !== null && this.polPreferMinPassRate > 0
+            ? { minPassRate: Number(this.polPreferMinPassRate) }
+            : {}),
+        },
+      };
+    } else {
+      policy = {
+        id,
+        ...(this.polDescription.trim() ? { description: this.polDescription.trim() } : {}),
+        tier: 'default_strategy',
+        enabled: true,
+        priority: Number(this.polPriority),
+        when,
+        strategy: this.polDefaultStrategy,
+      };
+    }
+
+    try {
+      await this.state.upsertPolicy(policy);
+      this.policySuccess.set(`Policy "${id}" saved and validated with 0 conflicts.`);
+      this.polId = '';
+      this.polDescription = '';
+      this.showPolicyBuilder.set(false);
+    } catch (err: unknown) {
+      if (err instanceof ArbiterGateApiError) {
+        this.policyError.set(`HTTP ${err.httpStatus} (${err.code ?? err.errorType}): ${err.message}`);
+      } else if (err instanceof Error) {
+        this.policyError.set(err.message);
+      } else {
+        this.policyError.set('Failed to save policy.');
+      }
+    } finally {
+      this.policySaving.set(false);
+    }
+  }
+
+  async togglePolicyEnabled(policy: RoutingPolicy): Promise<void> {
+    this.policyError.set(null);
+    this.policySuccess.set(null);
+    try {
+      await this.state.upsertPolicy({ ...policy, enabled: !policy.enabled });
+      this.policySuccess.set(
+        `Policy "${policy.id}" ${!policy.enabled ? 'enabled' : 'disabled'}.`
+      );
+    } catch (err: unknown) {
+      this.policyError.set(err instanceof Error ? err.message : 'Failed to toggle policy.');
+    }
+  }
+
+  async removePolicy(policyId: string): Promise<void> {
+    this.policyError.set(null);
+    this.policySuccess.set(null);
+    try {
+      await this.state.deletePolicy(policyId);
+      this.policySuccess.set(`Policy "${policyId}" deleted.`);
+    } catch (err: unknown) {
+      this.policyError.set(err instanceof Error ? err.message : 'Failed to delete policy.');
+    }
   }
 }

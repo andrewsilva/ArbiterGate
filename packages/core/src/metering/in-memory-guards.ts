@@ -44,6 +44,29 @@ export class InMemoryBudgetStore implements BudgetStorePort {
     });
   }
 
+  async setBudget(input: {
+    projectId: string;
+    limitUsd: number;
+    resetSpent?: boolean;
+  }): Promise<ProjectBudgetState> {
+    const existing = this.ledgers.get(input.projectId);
+    if (!existing) {
+      const created: ProjectLedger = {
+        limitUsd: input.limitUsd,
+        spentUsd: 0,
+        reservations: new Map(),
+      };
+      this.ledgers.set(input.projectId, created);
+      return this.toState(input.projectId, created);
+    }
+    this.pruneExpired(existing);
+    existing.limitUsd = input.limitUsd;
+    if (input.resetSpent) {
+      existing.spentUsd = 0;
+    }
+    return this.toState(input.projectId, existing);
+  }
+
   private pruneExpired(ledger: ProjectLedger): void {
     const now = this.nowMs();
     for (const [resId, rec] of ledger.reservations.entries()) {
