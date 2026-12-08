@@ -1,0 +1,167 @@
+import type { ModelDescriptor } from '@arbitergate/contracts';
+import {
+  AnthropicAdapter,
+  OllamaAdapter,
+  createDeepSeekAdapter,
+  createOpenAIAdapter,
+} from '@arbitergate/providers';
+import { z } from 'zod';
+import type { ApiKeyEntry } from './services/api-key-auth.js';
+import { ModelCatalog } from './services/model-catalog.js';
+
+const EnvSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  HOST: z.string().min(1).default('0.0.0.0'),
+  PORT: z.coerce.number().int().min(0).max(65535).default(4000),
+  LOG_LEVEL: z
+    .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
+    .default('info'),
+  BODY_LIMIT_BYTES: z.coerce.number().int().positive().default(2 * 1024 * 1024),
+  UPSTREAM_TIMEOUT_MS: z.coerce.number().int().positive().default(60_000),
+  ARBITERGATE_API_KEYS: z.string().default(''),
+  ALLOW_PRIVATE_PROVIDER_HOSTS: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+
+  OPENAI_API_KEY: z.string().optional(),
+  OPENAI_BASE_URL: z.string().default('https://api.openai.com/v1'),
+  OPENAI_MODELS: z.string().default('gpt-4o-mini,gpt-4o'),
+
+  DEEPSEEK_API_KEY: z.string().optional(),
+  DEEPSEEK_BASE_URL: z.string().default('https://api.deepseek.com/v1'),
+  DEEPSEEK_MODELS: z.string().default('deepseek-chat,deepseek-reasoner'),
+
+  ANTHROPIC_API_KEY: z.string().optional(),
+  ANTHROPIC_BASE_URL: z.string().default('https://api.anthropic.com'),
+  ANTHROPIC_MODELS: z.string().default('claude-sonnet-4-5,claude-haiku-4-5'),
+
+  OLLAMA_ENABLED: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
+  OLLAMA_BASE_URL: z.string().default('http://127.0.0.1:11434'),
+  OLLAMA_MODELS: z.string().default('qwen2.5:7b,llama3.2'),
+});
+
+export type GatewayEnvConfig = z.infer<typeof EnvSchema>;
+
+export function loadEnvConfig(env: NodeJS.ProcessEnv = process.env): GatewayEnvConfig {
+  return EnvSchema.parse(env);
+}
+
+export function parseCsvList(raw: string): string[] {
+  return raw
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+}
+
+export function parseApiKeyEntries(raw: string): ApiKeyEntry[] {
+  return parseCsvList(raw).map((entry, idx) => {
+    const colonIndex = entry.indexOf(':');
+    if (colonIndex > 0) {
+      const projectId = entry.slice(0, colonIndex).trim();
+      const secret = entry.slice(colonIndex + 1).trim();
+      if (projectId && secret) {
+        return { id: `env_key_${idx}`, projectId, secret };
+      }
+    }
+    return { id: `env_key_${idx}`, projectId: 'default', secret: entry };
+  });
+}
+
+function buildDefaultDescriptor(
+  provider: ModelDescriptor['provider'],
+  providerModelId: string,
+  execution: 'local' | 'cloud'
+): ModelDescriptor {
+  return {
+    id: `${provider}/${providerModelId}`,
+    provider,
+    providerModelId,
+    displayName: `${provider}/${providerModelId}`,
+    capabilities: {
+      streaming: true,
+      toolCalling: true,
+      structuredOutput: true,
+      vision: false,
+      reasoning: providerModelId.includes('reasoner'),
+      contextWindow: execution === 'local' ? 32_768 : 128_000,
+      execution,
+    },
+    pricing: {
+      version: '2026-12',
+      effectiveFrom: '2026-12-01T00:00:00.000Z',
+      inputPer1MUsd: 0,
+      outputPer1MUsd: 0,
+      currency: 'USD',
+    },
+    enabled: true,
+    priority: execution === 'local' ? 10 : 50,
+    tags: [execution, provider],
+  };
+}
+
+export function createCatalogFromEnv(config: GatewayEnvConfig): ModelCatalog {
+  const catalog = new ModelCatalog();
+  const cloudSsrf = { allowPrivateHosts: config.ALLOW_PRIVATE_PROVIDER_HOSTS };
+
+  if (config.OPENAI_API_KEY) {
+    const adapter = createOpenAIAdapter({
+      apiKey: config.OPENAI_API_KEY,
+      baseUrl: config.OPENAI_BASE_URL,
+      defaultTimeoutMs: config.UPSTREAM_TIMEOUT_MS,
+      ssrf: cloudSsrf,
+    });
+    for (const modelId of parseCsvList(config.OPENAI_MODELS)) {
+      catalog.register(buildDefaultDescriptor('openai', modelId, 'cloud'), adapter);
+    }
+  }
+
+  if (config.DEEPSEEK_API_KEY) {
+    const adapter = createDeepSeekAdapter({
+      apiKey: config.DEEPSEEK_API_KEY,
+      baseUrl: config.DEEPSEEK_BASE_URL,
+      defaultTimeoutMs: config.UPSTREAM_TIMEOUT_MS,
+      ssrf: cloudSsrf,
+    });
+    for (const modelId of parseCsvList(config.DEEPSEEK_MODELS)) {
+      catalog.register(buildDefaultDescriptor('deepseek', modelId, 'cloud'), adapter);
+    }
+  }
+
+  if (config.ANTHROPIC_API_KEY) {
+    const adapter = new AnthropicAdapter({
+      apiKey: config.ANTHROPIC_API_KEY,
+      baseUrl: config.ANTHROPIC_BASE_URL,
+      defaultTimeoutMs: config.UPSTREAM_TIMEOUT_MS,
+      ssrf: cloudSsrf,
+    });
+    for (const modelId of parseCsvList(config.ANTHROPIC_MODELS)) {
+      catalog.register(buildDefaultDescriptor('anthropic', modelId, 'cloud'), adapter);
+    }
+  }
+
+  if (config.OLLAMA_ENABLED) {
+    let ollamaHost = '127.0.0.1';
+    try {
+      ollamaHost = new URL(config.OLLAMA_BASE_URL).hostname;
+    } catch {
+      // Handled by SSRF guard during request execution
+    }
+    const adapter = new OllamaAdapter({
+      baseUrl: config.OLLAMA_BASE_URL,
+      defaultTimeoutMs: config.UPSTREAM_TIMEOUT_MS,
+      ssrf: {
+        allowPrivateHosts: config.ALLOW_PRIVATE_PROVIDER_HOSTS,
+        allowedPrivateHosts: ['127.0.0.1', 'localhost', '::1', ollamaHost],
+      },
+    });
+    for (const modelId of parseCsvList(config.OLLAMA_MODELS)) {
+      catalog.register(buildDefaultDescriptor('ollama', modelId, 'local'), adapter);
+    }
+  }
+
+  return catalog;
+}

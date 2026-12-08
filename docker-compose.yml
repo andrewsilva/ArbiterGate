@@ -1,0 +1,41 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    container_name: arbitergate-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-arbitergate}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-arbitergate_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-arbitergate}
+    ports:
+      - '${POSTGRES_PORT:-5432}:5432'
+    volumes:
+      - arbitergate_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'pg_isready -U ${POSTGRES_USER:-arbitergate} -d ${POSTGRES_DB:-arbitergate}',
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    container_name: arbitergate-valkey
+    restart: unless-stopped
+    command: ['valkey-server', '--appendonly', 'yes', '--maxmemory-policy', 'noeviction']
+    ports:
+      - '${VALKEY_PORT:-6379}:6379'
+    volumes:
+      - arbitergate_valkey_data:/data
+    healthcheck:
+      test: ['CMD', 'valkey-cli', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  arbitergate_postgres_data:
+  arbitergate_valkey_data:

@@ -1,0 +1,184 @@
+import { randomUUID } from 'node:crypto';
+import type { OpenAIErrorResponse } from '@arbitergate/contracts';
+import { ProviderError, redactSecrets } from '@arbitergate/providers';
+import swagger from '@fastify/swagger';
+import swaggerUi from '@fastify/swagger-ui';
+import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
+import {
+  hasZodFastifySchemaValidationErrors,
+  jsonSchemaTransform,
+  serializerCompiler,
+  validatorCompiler,
+} from 'fastify-type-provider-zod';
+import { registerChatCompletionsRoutes } from './routes/chat-completions.js';
+import { registerHealthRoutes } from './routes/health.js';
+import { registerModelsRoutes } from './routes/models.js';
+import {
+  ApiKeyAuthenticator,
+  type ApiKeyEntry,
+  type AuthContext,
+} from './services/api-key-auth.js';
+import type { ModelCatalog } from './services/model-catalog.js';
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    authContext?: AuthContext;
+  }
+}
+
+export interface BuildGatewayAppOptions {
+  catalog: ModelCatalog;
+  apiKeys: ApiKeyEntry[];
+  bodyLimitBytes?: number;
+  upstreamTimeoutMs?: number;
+  logLevel?: 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'silent';
+  version?: string;
+}
+
+export async function buildGatewayApp(options: BuildGatewayAppOptions): Promise<FastifyInstance> {
+  const version = options.version ?? '0.1.0';
+  const authenticator = new ApiKeyAuthenticator(options.apiKeys);
+
+  const app = Fastify({
+    bodyLimit: options.bodyLimitBytes ?? 2 * 1024 * 1024,
+    genReqId: (req) => {
+      const existing = req.headers['x-request-id'];
+      if (typeof existing === 'string' && existing.trim().length > 0) {
+        return existing.trim();
+      }
+      return `req_${randomUUID()}`;
+    },
+    logger: {
+      level: options.logLevel ?? 'info',
+      redact: {
+        paths: [
+          'req.headers.authorization',
+          'req.headers["x-api-key"]',
+          'req.headers["api-key"]',
+          'headers.authorization',
+          'headers["x-api-key"]',
+          'headers["api-key"]',
+        ],
+        censor: '[REDACTED]',
+      },
+    },
+  });
+
+  app.setValidatorCompiler(validatorCompiler);
+  app.setSerializerCompiler(serializerCompiler);
+
+  await app.register(swagger, {
+    openapi: {
+      openapi: '3.1.0',
+      info: {
+        title: 'ArbiterGate Inference Gateway API',
+        description:
+          'OpenAI-compatible LLM inference gateway with policy-driven routing, SSRF protection, and safe SSE streaming.',
+        version,
+      },
+      components: {
+        securitySchemes: {
+          bearerAuth: {
+            type: 'http',
+            scheme: 'bearer',
+            description: 'Project-scoped ArbiterGate API key (Authorization: Bearer <key> or x-api-key).',
+          },
+        },
+      },
+    },
+    transform: jsonSchemaTransform,
+  });
+
+  await app.register(swaggerUi, {
+    routePrefix: '/docs',
+    uiConfig: {
+      docExpansion: 'list',
+      deepLinking: true,
+    },
+  });
+
+  // Protect all /v1/* inference and model endpoints with timing-safe SHA-256 API key verification
+  app.addHook('onRequest', async (request, reply) => {
+    const urlPath = request.url.split('?')[0] ?? request.url;
+    if (!urlPath.startsWith('/v1/')) {
+      return;
+    }
+
+    const token = authenticator.extractTokenFromHeaders({
+      authorization:
+        typeof request.headers.authorization === 'string'
+          ? request.headers.authorization
+          : undefined,
+      'x-api-key':
+        typeof request.headers['x-api-key'] === 'string'
+          ? request.headers['x-api-key']
+          : undefined,
+    });
+
+    const authContext = authenticator.verify(token);
+    if (!authContext) {
+      const errorBody: OpenAIErrorResponse = {
+        error: {
+          message: 'Invalid or missing API key.',
+          type: 'authentication_error',
+          param: null,
+          code: 'invalid_api_key',
+        },
+      };
+      return reply.status(401).send(errorBody);
+    }
+
+    request.authContext = authContext;
+  });
+
+  app.setErrorHandler((err: FastifyError | ProviderError | Error, _request, reply) => {
+    if (err instanceof ProviderError) {
+      const status = err.httpStatus === 499 ? 499 : err.httpStatus;
+      if (err.retryAfterMs !== undefined) {
+        reply.header('retry-after', String(Math.ceil(err.retryAfterMs / 1000)));
+      }
+      return reply.status(status).send(err.toOpenAIError());
+    }
+
+    if (hasZodFastifySchemaValidationErrors(err)) {
+      const firstIssue = err.validation[0];
+      const param = firstIssue?.instancePath
+        ? firstIssue.instancePath.replace(/^\//, '').replace(/\//g, '.')
+        : null;
+      const body: OpenAIErrorResponse = {
+        error: {
+          message: redactSecrets(firstIssue?.message ?? 'Request validation failed.'),
+          type: 'invalid_request_error',
+          param,
+          code: 'invalid_request',
+        },
+      };
+      return reply.status(400).send(body);
+    }
+
+    const fastifyErr = err as FastifyError;
+    const statusCode =
+      typeof fastifyErr.statusCode === 'number' && fastifyErr.statusCode >= 400
+        ? fastifyErr.statusCode
+        : 500;
+
+    const body: OpenAIErrorResponse = {
+      error: {
+        message:
+          statusCode >= 500
+            ? 'Internal gateway error.'
+            : redactSecrets(fastifyErr.message || 'Bad request.'),
+        type: statusCode >= 500 ? 'server_error' : 'invalid_request_error',
+        param: null,
+        code: statusCode >= 500 ? 'internal_error' : 'bad_request',
+      },
+    };
+    return reply.status(statusCode).send(body);
+  });
+
+  registerHealthRoutes(app, options.catalog, version);
+  registerModelsRoutes(app, options.catalog);
+  registerChatCompletionsRoutes(app, options.catalog, options.upstreamTimeoutMs ?? 60_000);
+
+  return app;
+}

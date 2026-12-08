@@ -1,0 +1,8 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+  - 'integrations/*'
+
+onlyBuiltDependencies:
+  - esbuild
+  - nx
